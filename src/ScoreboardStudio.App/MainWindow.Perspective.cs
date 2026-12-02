@@ -174,8 +174,6 @@ public partial class MainWindow
         var a=transform.Transform(new Point(0,0));var b=transform.Transform(new Point(1,0));
         return pixels/Math.Max(.01,Math.Abs(b.X-a.X));
     }
-    private void PreviewSizeChanged(object sender,SizeChangedEventArgs e)
-    { if(ready)RenderBoxes(); }
     private void MoveCorner(int index,Core.NormalPoint point)
     {
         if(perspectiveDraft is null)return;

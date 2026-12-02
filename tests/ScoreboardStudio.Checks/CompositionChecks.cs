@@ -5,6 +5,51 @@ internal static class CompositionChecks
 {
     internal static void Register(Action<string,Action> check,bool ndi)
     {
+        check("Shrinking preserves thin strokes at every pixel phase and excludes transparent colors",()=> {
+            var canvas=new OutputSettings {Mode="Combined",Width=320,Height=180};
+            var field=new ScoreField {OutputRegion=new(10d/320,10d/180,2d/320,2d/180),OutputFit="Stretch"};
+            for(int phase=0;phase<4;phase++)
+            {
+                var source=Solid(8,8,0,0,255,0);
+                for(int y=0;y<8;y++) for(int x=phase;x<8;x+=4)
+                {int p=(y*8+x)*4;source.Pixels[p]=0;source.Pixels[p+2]=255;source.Pixels[p+3]=255;}
+                var result=FieldComposition.Render(canvas,[field],new Dictionary<Guid,VideoFrame>{{field.Id,source}});
+                for(int y=10;y<12;y++) for(int x=10;x<12;x++)
+                    Require(At(result,x,y,3)==64 && At(result,x,y,2)==255 && At(result,x,y,0)==0,
+                        $"A thin red stroke vanished, changed coverage or picked up transparent blue at phase {phase}.");
+                Require(At(result,9,10,3)==0 && At(result,12,10,3)==0,"Filtering moved the output rectangle.");
+            }
+        });
+        check("Area filtering handles mixed-axis scaling, fractional placement, tint and alpha stacking",()=> {
+            var canvas=new OutputSettings {Mode="Combined",Width=320,Height=180};
+            foreach(var size in new[]{(2d,16d),(16d,2d),(3.5,3.25),(1d,1d)})
+            {
+                var field=new ScoreField {OutputRegion=new(10.25/320,11.25/180,size.Item1/320,size.Item2/180),OutputFit="Stretch"};
+                var background=new ScoreField {OutputRegion=field.OutputRegion,OutputFit="Stretch"};
+                var frames=new Dictionary<Guid,VideoFrame>{{field.Id,Solid(8,8,255,0,0,128)},{background.Id,Solid(8,8,0,255,0)}};
+                var alone=FieldComposition.Render(canvas,[field],frames);
+                var stacked=FieldComposition.Render(canvas,[background,field],frames);
+                field.OutputColor="#0000FF";
+                var tinted=FieldComposition.Render(canvas,[field],frames);
+                int visible=0;
+                for(int y=0;y<180;y++) for(int x=0;x<320;x++)
+                {
+                    bool inside=x+.5>=10.25 && x+.5<10.25+size.Item1 && y+.5>=11.25 && y+.5<11.25+size.Item2;
+                    if(!inside){Require(At(alone,x,y,3)==0 && At(tinted,x,y,3)==0,"Fractional placement leaked outside the box.");continue;}
+                    visible++;
+                    Require(At(alone,x,y,2)==255 && At(alone,x,y,3)==128,"Mixed-axis filtering changed uniform color/alpha.");
+                    Require(At(stacked,x,y,2)==128 && At(stacked,x,y,1)==127 && At(stacked,x,y,3)==255,"Area-filtered layers did not composite correctly.");
+                    Require(At(tinted,x,y,0)==255 && At(tinted,x,y,2)==0 && At(tinted,x,y,3)==128,"Area-filtered tint lost alpha.");
+                }
+                Require(visible>0,"Small field was not rendered.");
+            }
+            // Transpose the thin-line case to exercise vertical reduction first.
+            var thin=Solid(8,8,255,255,255,0);
+            for(int x=0;x<8;x++)thin.Pixels[x*4+3]=255;
+            var horizontalLine=new ScoreField {OutputRegion=new(0,0,16d/320,2d/180),OutputFit="Stretch"};
+            var output=FieldComposition.Render(canvas,[horizontalLine],new Dictionary<Guid,VideoFrame>{{horizontalLine.Id,thin}});
+            Require(At(output,8,0,3)==64 && At(output,8,1,3)==0,"Mixed-axis shrinking lost a horizontal stroke.");
+        });
         check("Initial output placement separates fields and preserves edits and deliberate unplacement",()=> {
             var fields=Enumerable.Range(0,24).Select(i=>new ScoreField {Name="Field "+i}).ToArray();
             Require(fields.All(f=>f.OutputFit=="Stretch"),"New fields should stretch to their output boxes.");

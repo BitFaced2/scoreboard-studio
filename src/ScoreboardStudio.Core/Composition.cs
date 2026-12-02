@@ -65,6 +65,12 @@ public static class FieldComposition
             bool tint=TryColor(field.OutputColor,out byte red,out byte green,out byte blue);
             int x0=Math.Max(0,(int)Math.Ceiling(left-.5)),x1=Math.Min(result.Width,(int)Math.Ceiling(left+w-.5));
             int y0=Math.Max(0,(int)Math.Ceiling(top-.5)),y1=Math.Min(result.Height,(int)Math.Ceiling(top+h-.5));
+            if(x1<=x0 || y1<=y0)continue;
+            if(w<source.Width || h<source.Height)
+            {
+                AreaResampling.Composite(source,result,left,top,w,h,x0,x1,y0,y1,tint,red,green,blue);
+                continue;
+            }
             Parallel.For(y0,y1,y=> {
                 for(int x=x0;x<x1;x++)
                 {

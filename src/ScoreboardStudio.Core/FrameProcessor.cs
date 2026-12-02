@@ -41,33 +41,19 @@ public static class FrameProcessor
             }
             alpha = filtered;
         }
-        if (s.Thickness != 0 && s.RemoveBackground)
+        double weight = s.StrokeWeight ?? s.Thickness;
+        double smoothing = s.EdgeSmoothing ?? (s.Smooth ? 1 : 0);
+        if (s.RemoveBackground)
         {
-            var grown = new byte[alpha.Length];
-            int radius = Math.Abs(s.Thickness);
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
-            {
-                byte value = s.Thickness > 0 ? (byte)0 : (byte)255;
-                for (int dy = -radius; dy <= radius; dy++) for (int dx = -radius; dx <= radius; dx++)
-                {
-                    byte a = x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h ? alpha[(y + dy) * w + x + dx] : (byte)0;
-                    value = s.Thickness > 0 ? Math.Max(value, a) : Math.Min(value, a);
-                }
-                grown[y * w + x] = value;
-            }
-            alpha = grown;
-        }
-        if (s.Smooth && s.RemoveBackground)
-        {
-            var smooth = new byte[alpha.Length];
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
-            {
-                int sum = 0;
-                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
-                    sum += alpha[Math.Clamp(y + dy, 0, h - 1) * w + Math.Clamp(x + dx, 0, w - 1)] * (dx == 0 ? 2 : 1) * (dy == 0 ? 2 : 1);
-                smooth[y * w + x] = (byte)(sum / 16);
-            }
-            alpha = smooth;
+            // Repair before thickening, then soften the final silhouette. These
+            // operations act on this frame only; clocks never retain older pixels.
+            if (s.GapClosing > 0)
+                alpha = CloseGaps(alpha, w, h, s.GapClosing);
+            if (weight != 0)
+                alpha = s.StrokeWeight.HasValue ? RoundWeight(alpha, w, h, weight) :
+                    MorphMask(alpha, w, h, Math.Abs(s.Thickness), s.Thickness > 0);
+            if (smoothing > 0)
+                alpha = Blend(alpha, SmoothMask(alpha, w, h), smoothing);
         }
         var color = Convert.ToInt32(s.CustomColor[1..], 16);
         // NDI requires even widths; pad with transparency without distorting the crop.
@@ -80,7 +66,7 @@ public static class FrameProcessor
             // making previously black background pixels opaque around the digit.
             if (s.Color == "Original" && alpha[y * w + x] > sourceAlpha[y * w + x])
             {
-                int radius = Math.Max(0, s.Thickness) + (s.Smooth ? 1 : 0);
+                int radius = (int)Math.Ceiling(Math.Max(0, weight)) + (int)Math.Ceiling(s.GapClosing) + (smoothing > 0 ? 1 : 0);
                 byte strongest = sourceAlpha[y * w + x];
                 for (int dy = -radius; dy <= radius; dy++) for (int dx = -radius; dx <= radius; dx++)
                 {
@@ -99,4 +85,106 @@ public static class FrameProcessor
         }
         return new(outputWidth, h, output);
     }
+
+    private static byte[] Blend(byte[] original, byte[] adjusted, double amount)
+    {
+        if (amount >= 1) return adjusted;
+        var result = new byte[original.Length];
+        for (int i = 0; i < result.Length; i++)
+            result[i] = (byte)Math.Round(original[i] + (adjusted[i] - original[i]) * amount);
+        return result;
+    }
+
+    private static byte[] RoundWeight(byte[] alpha, int w, int h, double weight)
+    {
+        double radius = Math.Abs(weight);
+        int reach = (int)Math.Ceiling(radius);
+        var kernel = new List<(int X, int Y, double Coverage)>();
+        for (int y = -reach; y <= reach; y++) for (int x = -reach; x <= reach; x++)
+        {
+            // A soft circular boundary gives fractional weights without the
+            // hard diagonal corners of a square dilation kernel.
+            double coverage = Math.Clamp(radius + 1 - Math.Sqrt(x * x + y * y), 0, 1);
+            if (coverage > 0 && (x != 0 || y != 0)) kernel.Add((x, y, coverage));
+        }
+        var result = new byte[alpha.Length];
+        bool grow = weight > 0;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        {
+            double value = alpha[y * w + x];
+            foreach (var tap in kernel)
+            {
+                int nx = x + tap.X, ny = y + tap.Y;
+                byte sample = nx >= 0 && nx < w && ny >= 0 && ny < h ? alpha[ny * w + nx] : (byte)0;
+                value = grow ? Math.Max(value, sample * tap.Coverage) :
+                    Math.Min(value, 255 - (255 - sample) * tap.Coverage);
+            }
+            result[y * w + x] = (byte)Math.Round(value);
+        }
+        return result;
+    }
+
+    private static byte[] CloseGaps(byte[] alpha, int w, int h, double radius)
+    {
+        byte[] Close(int r)
+        {
+            if (r == 0) return alpha;
+            var closed = MorphMask(MorphMask(alpha, w, h, r, true, true), w, h, r, false, true);
+            // Closing must not remove valid segments, even at the crop boundary.
+            for (int i = 0; i < closed.Length; i++) closed[i] = Math.Max(alpha[i], closed[i]);
+            return closed;
+        }
+        int lower = (int)Math.Floor(radius), upper = (int)Math.Ceiling(radius);
+        var low = Close(lower);
+        return lower == upper ? low : Blend(low, Close(upper), radius - lower);
+    }
+
+    // Separable square dilation/erosion: preserves the legacy silhouette while
+    // keeping the work linear in crop size and kernel width, rather than area.
+    private static byte[] MorphMask(byte[] input, int w, int h, int radius, bool grow, bool clampEdges = false)
+    {
+        if (radius == 0) return input;
+        var horizontal = new byte[input.Length];
+        var result = new byte[input.Length];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        {
+            byte value = grow ? (byte)0 : (byte)255;
+            for (int dx = -radius; dx <= radius; dx++)
+            {
+                int nx = x + dx;
+                byte sample = clampEdges ? input[y * w + Math.Clamp(nx, 0, w - 1)] :
+                    nx >= 0 && nx < w ? input[y * w + nx] : (byte)0;
+                value = grow ? Math.Max(value, sample) : Math.Min(value, sample);
+            }
+            horizontal[y * w + x] = value;
+        }
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        {
+            byte value = grow ? (byte)0 : (byte)255;
+            for (int dy = -radius; dy <= radius; dy++)
+            {
+                int ny = y + dy;
+                byte sample = clampEdges ? horizontal[Math.Clamp(ny, 0, h - 1) * w + x] :
+                    ny >= 0 && ny < h ? horizontal[ny * w + x] : (byte)0;
+                value = grow ? Math.Max(value, sample) : Math.Min(value, sample);
+            }
+            result[y * w + x] = value;
+        }
+        return result;
+    }
+
+    private static byte[] SmoothMask(byte[] alpha, int w, int h)
+    {
+        var result = new byte[alpha.Length];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        {
+            int sum = 0;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
+                sum += alpha[Math.Clamp(y + dy, 0, h - 1) * w + Math.Clamp(x + dx, 0, w - 1)] *
+                    (dx == 0 ? 2 : 1) * (dy == 0 ? 2 : 1);
+            result[y * w + x] = (byte)(sum / 16);
+        }
+        return result;
+    }
+
 }

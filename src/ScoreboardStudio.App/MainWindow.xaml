@@ -1,5 +1,6 @@
 <Window x:Class="ScoreboardStudio.App.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="TMS Scoreboard Studio" Icon="Assets/ScoreboardStudio.ico" Width="1440" Height="940" MinWidth="900" MinHeight="580" WindowStyle="SingleBorderWindow" ResizeMode="CanResizeWithGrip" Background="#0D1117" Foreground="#EDF3FA" FontFamily="Segoe UI" FontSize="13" WindowStartupLocation="CenterScreen" Closing="WindowClosing">
   <Window.Resources>
+    <Style TargetType="Image"><Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality"/></Style>
     <Style TargetType="ListBox">
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBox"><Border Background="{TemplateBinding Background}" BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}"><ScrollViewer Focusable="False" Padding="0"><ItemsPresenter/></ScrollViewer></Border></ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -276,7 +277,7 @@
           </ScrollViewer>
           <StackPanel DockPanel.Dock="Bottom" x:Name="FieldActions" Margin="0,12,0,0">
             <Button x:Name="DrawButton" Content="+ Draw a field" Click="DrawClick" Margin="0,0,0,7" />
-            <Button Content="Remove selected field" Click="RemoveClick" Margin="0,0,0,7" />
+            <Button Content="Remove selected field" Click="RemoveClick" ToolTip="Remove the selected field (Delete)" Margin="0,0,0,7" />
             <TextBlock Text="Draw around the entire field, leaving room for every digit." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,9,0,0" />
           </StackPanel>
           <DockPanel>
@@ -297,7 +298,8 @@
         </Border>
         <TabControl x:Name="WorkspaceTabs" Grid.Row="1" Background="{StaticResource Panel}" BorderThickness="0">
           <TabItem Header="01   Fields">
-            <Grid Margin="16">
+            <ScrollViewer x:Name="FieldWorkspaceScroll" Margin="16" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid MinHeight="560" Height="{Binding ViewportHeight, ElementName=FieldWorkspaceScroll}">
               <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -336,25 +338,43 @@
                 <WrapPanel><TextBlock x:Name="StabilizationStatus" Text="Stabilization off" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="11" Margin="0,9,14,0"/><TextBlock x:Name="PerspectiveStatus" Text="Perspective correction off" Foreground="{StaticResource Muted}" Margin="0,9,0,0" FontSize="11"/></WrapPanel>
                 <TextBlock x:Name="DetectionHint" Foreground="#E7BE73" TextWrapping="Wrap" FontSize="11" Margin="0,9,0,0" />
               </StackPanel>
-              <Border x:Name="SourcePreviewBorder" Grid.Row="1" Background="#080B10" CornerRadius="6" Margin="0,16" ClipToBounds="True">
-                <Grid>
-                <Viewbox Stretch="Uniform" Margin="18" SizeChanged="PreviewSizeChanged">
-                  <Grid x:Name="VideoSurface" Width="1280" Height="720">
-                    <Image x:Name="SourceImage" Stretch="Fill" />
-                    <Canvas x:Name="BoxCanvas" Background="Transparent" Focusable="True" KeyDown="CornerKeyDown" MouseLeftButtonDown="CanvasDown" MouseMove="CanvasMove" MouseLeftButtonUp="CanvasUp" LostMouseCapture="CanvasLostCapture" />
+              <Grid Grid.Row="1" Margin="0,12,0,16">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="18"/></Grid.RowDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="18"/></Grid.ColumnDefinitions>
+                <WrapPanel Grid.ColumnSpan="2" Margin="0,0,0,6">
+                  <TextBlock Text="Zoom" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                  <Slider x:Name="FieldZoom" Minimum="1" Maximum="32" Value="1" SmallChange="0.25" LargeChange="1" Width="110" VerticalAlignment="Center" Margin="0,0,8,6" ValueChanged="FieldZoomChanged" AutomationProperties.Name="Fields preview zoom"/>
+                  <TextBlock x:Name="FieldZoomLabel" Text="1&#xD7;" Width="48" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                  <Button Content="Fit frame" Click="FitFieldsClick" Margin="0,0,8,6"/>
+                  <Button Content="Zoom to selected" Click="ZoomSelectedFieldClick" Margin="0,0,8,6"/>
+                  <TextBlock Text="Scroll wheel to zoom; Space + drag to pan" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                </WrapPanel>
+                <Border x:Name="SourcePreviewBorder" Grid.Row="1" Background="#080B10" CornerRadius="6" ClipToBounds="True"
+                        PreviewMouseWheel="FieldWheel" PreviewMouseDown="FieldPanDown" PreviewMouseMove="FieldPanMove" PreviewMouseUp="FieldPanUp">
+                  <Grid>
+                    <Grid x:Name="FieldViewport" Margin="18" ClipToBounds="True" SizeChanged="FieldViewportSizeChanged" Loaded="FieldViewportLoaded">
+                      <Canvas>
+                        <Grid x:Name="VideoSurface" Width="1280" Height="720">
+                          <Image x:Name="SourceImage" Stretch="Fill"/>
+                          <Canvas x:Name="BoxCanvas" Background="Transparent" Focusable="True" KeyDown="CornerKeyDown" MouseLeftButtonDown="CanvasDown" MouseMove="CanvasMove" MouseLeftButtonUp="CanvasUp" LostMouseCapture="CanvasLostCapture"/>
+                        </Grid>
+                      </Canvas>
+                    </Grid>
+                    <StackPanel x:Name="EmptySourcePanel" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24" MaxWidth="350" IsHitTestVisible="False">
+                      <TextBlock Text="Connect your scoreboard" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center"/>
+                      <TextBlock Text="Select an NDI source and click Connect, or use Load image or video to open your own footage." Foreground="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,0"/>
+                    </StackPanel>
                   </Grid>
-                </Viewbox>
-                <StackPanel x:Name="EmptySourcePanel" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24" MaxWidth="350" IsHitTestVisible="False">
-                  <TextBlock Text="Connect your scoreboard" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" />
-                  <TextBlock Text="Select an NDI source and click Connect, or use Load image or video to open your own footage." Foreground="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,0" />
-                </StackPanel>
-                </Grid>
-              </Border>
+                </Border>
+                <ScrollBar x:Name="FieldVerticalScroll" Grid.Row="1" Grid.Column="1" Orientation="Vertical" Minimum="0" Maximum="0" SmallChange="0.02" ValueChanged="FieldScrollChanged" AutomationProperties.Name="Pan source vertically"/>
+                <ScrollBar x:Name="FieldHorizontalScroll" Grid.Row="2" Orientation="Horizontal" Minimum="0" Maximum="0" SmallChange="0.02" ValueChanged="FieldScrollChanged" AutomationProperties.Name="Pan source horizontally"/>
+              </Grid>
               <DockPanel Grid.Row="2">
                 <Button DockPanel.Dock="Right" Content="Outputs  →" Click="OutputsTabClick" />
                 <TextBlock x:Name="FrameInfo" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
               </DockPanel>
             </Grid>
+            </ScrollViewer>
           </TabItem>
           <TabItem Header="02   Outputs">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -468,28 +488,7 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <Expander x:Name="ComparisonSection" Margin="0,14,0,0" Header="Before / After" IsExpanded="True" Style="{StaticResource InspectorSection}" Expanded="ComparisonChanged" Collapsed="ComparisonChanged">
-                  <StackPanel>
-                    <TextBlock x:Name="ComparisonFieldName" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                    <TextBlock x:Name="ComparisonEmpty" Text="Select a field on the left to compare its original crop and cleaned digits." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                    <UniformGrid x:Name="ComparisonPanels" Columns="2" SizeChanged="ComparisonSizeChanged">
-                      <StackPanel Margin="0,0,6,10">
-                        <TextBlock Text="Before · Original crop" Style="{StaticResource SectionTitle}"/>
-                        <Border Background="#080B10" CornerRadius="6" Padding="12" Height="155">
-                          <Image x:Name="OriginalPreview" Stretch="Uniform"/>
-                        </Border>
-                      </StackPanel>
-                      <StackPanel Margin="0,0,6,10">
-                        <TextBlock Text="After · Cleaned digits" Style="{StaticResource SectionTitle}"/>
-                        <Border x:Name="CleanPreviewBorder" Background="{Binding PreviewBackdrop, RelativeSource={RelativeSource AncestorType=Window}}" CornerRadius="6" Padding="12" Height="155">
-                          <Image x:Name="CleanPreview" Stretch="Uniform"/>
-                        </Border>
-                      </StackPanel>
-                    </UniformGrid>
 
-                    <TextBlock Text="Adjust background removal, digit appearance, and edges on the right. Output sizing appears in the output preview above." Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                  </StackPanel>
-                </Expander>
                 <StackPanel Visibility="{Binding Visibility, ElementName=CombinedPanel}">
                   <Expander Header="Layout actions" IsExpanded="True" Style="{StaticResource InspectorSection}" Margin="0,14,0,0"><WrapPanel x:Name="PlacementActions">
                     <Button Content="Place selected field" Click="PlaceOutputFieldClick"/>
@@ -503,6 +502,31 @@
                   <TextBlock x:Name="OutputInstructions" Text="Add Scoreboard - Combined in vMix. Layer it over your GT title at the same canvas size and position. Only live fields are transmitted; the guide and its placeholders stay out of the feed." Foreground="#A8D6FF" TextWrapping="Wrap" />
                 </Expander>
 
+              </StackPanel>
+            </ScrollViewer>
+          </TabItem>
+          <TabItem Header="03   Before / After">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel Margin="18">
+                <TextBlock Text="Before / After" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,18"/>
+                <TextBlock x:Name="ComparisonFieldName" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <TextBlock x:Name="ComparisonEmpty" Text="Select a field on the left to compare its original crop and cleaned digits." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <UniformGrid x:Name="ComparisonPanels" Columns="2" SizeChanged="ComparisonSizeChanged">
+                  <StackPanel Margin="0,0,6,10">
+                    <TextBlock Text="Before · Original crop" Style="{StaticResource SectionTitle}"/>
+                    <Border Background="#080B10" CornerRadius="6" Padding="12" Height="230">
+                      <Image x:Name="OriginalPreview" Stretch="Uniform"/>
+                    </Border>
+                  </StackPanel>
+                  <StackPanel Margin="0,0,6,10">
+                    <TextBlock Text="After · Cleaned digits" Style="{StaticResource SectionTitle}"/>
+                    <Border x:Name="CleanPreviewBorder" Background="{Binding PreviewBackdrop, RelativeSource={RelativeSource AncestorType=Window}}" CornerRadius="6" Padding="12" Height="230">
+                      <Image x:Name="CleanPreview" Stretch="Uniform"/>
+                    </Border>
+                  </StackPanel>
+                </UniformGrid>
+
+                <TextBlock Text="Adjust background removal, digit appearance, and digit shape on the right. Use Outputs to size and position the field on the scorebug." Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
               </StackPanel>
             </ScrollViewer>
           </TabItem>
@@ -568,10 +592,10 @@
             </DockPanel>
             <Slider x:Name="Threshold" Minimum="0" Maximum="254" Value="90" ValueChanged="SliderChanged" />
             <DockPanel>
-              <TextBlock Text="Edge softness" />
+              <TextBlock Text="Cutoff softness" />
               <TextBlock x:Name="SoftnessValue" HorizontalAlignment="Right" Foreground="{StaticResource Muted}" />
             </DockPanel>
-            <Slider x:Name="Softness" Minimum="1" Maximum="128" Value="32" ValueChanged="SliderChanged" />
+            <Slider x:Name="Softness" Minimum="1" Maximum="128" Value="32" ValueChanged="SliderChanged" ToolTip="How gradually pixels fade around the background cutoff. Lower values give a firmer cutout." />
             </StackPanel>
             </Expander>
             <Expander x:Name="DigitAppearanceSection" Header="Digit appearance" IsExpanded="True" Style="{StaticResource InspectorSection}">
@@ -590,17 +614,19 @@
             <Button Click="PickDigitColorClick" Margin="0,7,0,8" ToolTip="Choose a custom shade. Applies at 1x brightness in both output modes."><StackPanel Orientation="Horizontal"><Border x:Name="DigitColorSwatch" Width="22" Height="18" Background="White" CornerRadius="3" Margin="0,0,10,0"/><TextBlock Text="Choose digit color…"/></StackPanel></Button>
             </StackPanel>
             </Expander>
-            <Expander x:Name="EdgeSection" Header="Edges and detail" IsExpanded="True" Style="{StaticResource InspectorSection}">
-            <StackPanel>
-            <DockPanel Margin="0,8,0,0">
-              <TextBlock Text="Edge thickness" />
-              <TextBlock x:Name="ThicknessValue" HorizontalAlignment="Right" Foreground="{StaticResource Muted}" />
-            </DockPanel>
-            <Slider x:Name="Thickness" Minimum="-2" Maximum="3" Value="0" ValueChanged="SliderChanged" />
-            <CheckBox x:Name="SmoothEdges" Content="Smooth edges" Click="CleanupChanged" />
-            <CheckBox x:Name="Speckles" Content="Remove isolated speckles" Click="CleanupChanged" />
-
-            </StackPanel>
+            <Expander x:Name="EdgeSection" Header="Digit shape" IsExpanded="True" Style="{StaticResource InspectorSection}">
+              <StackPanel>
+                <TextBlock Text="Add a little weight for fuller digits. These controls work with Remove background enabled." Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <StackPanel x:Name="DigitShapeControls" IsEnabled="{Binding IsChecked, ElementName=RemoveBackground}">
+                  <DockPanel><TextBlock Text="Digit weight"/><TextBlock x:Name="ThicknessValue" HorizontalAlignment="Right" Foreground="{StaticResource Muted}"/></DockPanel>
+                  <Slider x:Name="Thickness" Minimum="-2" Maximum="3" Value="0" TickFrequency="0.25" SmallChange="0.25" LargeChange="0.5" IsSnapToTickEnabled="True" ValueChanged="SliderChanged" AutomationProperties.Name="Digit weight" ToolTip="Make strokes fuller or thinner with rounded edges, in quarter-pixel steps. Does not resize the field."/>
+                  <DockPanel><TextBlock Text="Close small gaps"/><TextBlock x:Name="GapClosingValue" HorizontalAlignment="Right" Foreground="{StaticResource Muted}"/></DockPanel>
+                  <Slider x:Name="GapClosing" Minimum="0" Maximum="2" Value="0" TickFrequency="0.25" SmallChange="0.25" LargeChange="0.5" IsSnapToTickEnabled="True" ValueChanged="SliderChanged" AutomationProperties.Name="Close small gaps" ToolTip="Connect small breaks in LED strokes. Start low; too much can join nearby digits or fill their openings."/>
+                  <DockPanel><TextBlock Text="Edge smoothing"/><TextBlock x:Name="EdgeSmoothingValue" HorizontalAlignment="Right" Foreground="{StaticResource Muted}"/></DockPanel>
+                  <Slider x:Name="EdgeSmoothing" Minimum="0" Maximum="100" Value="0" TickFrequency="5" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True" ValueChanged="SliderChanged" AutomationProperties.Name="Edge smoothing" ToolTip="Soften jagged edges. Lower settings keep thin digits crisper."/>
+                  <CheckBox x:Name="Speckles" Content="Remove isolated speckles" Click="CleanupChanged"/>
+                </StackPanel>
+              </StackPanel>
             </Expander>
           </StackPanel>
         </ScrollViewer>

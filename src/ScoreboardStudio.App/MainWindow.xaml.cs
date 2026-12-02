@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        PreviewKeyDown += FieldDeleteKeyDown;
         UpdatePreviewBackground();
         var work=SystemParameters.WorkArea;
         Width=Math.Min(1440,work.Width);Height=Math.Min(940,work.Height);
@@ -53,7 +54,7 @@ public partial class MainWindow : Window
         FieldList.ItemsSource = fields;
         OutputCards.ItemsSource = cards;
         ready = true;
-        WorkspaceTabs.SelectionChanged+=(_,e)=>{if(e.Source==WorkspaceTabs){PopulateOutputInspector();UpdateCompositionView();}};
+        WorkspaceTabs.SelectionChanged+=(_,e)=>{if(e.Source==WorkspaceTabs){PopulateOutputInspector();UpdateCompositionView();UpdateFieldView();RefreshPreview();}};
         CompositionViewbox.SizeChanged+=(_,_)=>RenderCompositionBoxes();
         WorkspaceTabs.SizeChanged+=(_,_)=>
         {
@@ -84,6 +85,8 @@ public partial class MainWindow : Window
             PushPlan(); timer.Start();
             var args = Environment.GetCommandLineArgs();
             CompleteUpdateStartup(args);
+            int deleteIndex = Array.IndexOf(args, "--delete-smoke-test");
+            if (deleteIndex >= 0 && args.Length > deleteIndex + 1) { await DeleteSmokeTest(args[deleteIndex + 1]); return; }
             int colorIndex=Array.IndexOf(args,"--color-smoke-test");
             if(colorIndex>=0&&args.Length>colorIndex+1){await ColorSmokeTest(args[colorIndex+1]);return;}
             int compositionIndex=Array.IndexOf(args,"--composition-smoke-test");
@@ -158,13 +161,13 @@ public partial class MainWindow : Window
         if (displayFrame is { } frame)
         {
             if (VideoSurface.Width != frame.Width || VideoSurface.Height != frame.Height)
-            { VideoSurface.Width = frame.Width; VideoSurface.Height = frame.Height; RenderBoxes(); }
+            { VideoSurface.Width = frame.Width; VideoSurface.Height = frame.Height; ResetFieldZoom(); }
             if(WorkspaceTabs.SelectedIndex==0)UpdateImage(SourceImage,frame);
             SourceImage.Opacity = preview.Healthy ? 1 : .3;
             FrameInfo.Text = $"{frame.Width} × {frame.Height}  •  {fields.Count} fields  •  {preview.ProcessingMs:0} ms processing";
         }
         else { UpdateImage(SourceImage,null);UpdateImage(OriginalPreview,null); FrameInfo.Text = "Waiting for a video source"; }
-        if(WorkspaceTabs.SelectedIndex==1 && ComparisonSection.IsExpanded)
+        if(WorkspaceTabs.SelectedIndex==2)
         {
             ComparisonFieldName.Text=Selected?.Name ?? "No field selected";
             bool hasComparison=Selected is {} && preview.Healthy && preview.Source is not null;
@@ -214,6 +217,7 @@ public partial class MainWindow : Window
         output = false; OutputButton.Content = "Start NDI outputs";
         kind = newKind; source = newSource; still = image; generation++;
         stillPath = null;
+        ResetFieldZoom();
         EndPerspectiveEditing();
         suggestions.Clear(); AcceptDetection.Visibility = Visibility.Collapsed; beforeDetection = null; beforeDetectionPerspective = null;
         UndoDetection.Content = "Undo detection"; UndoDetection.Visibility = Visibility.Collapsed;
@@ -272,7 +276,9 @@ public partial class MainWindow : Window
             var c = field.Cleanup;
             IsolationMode.SelectedIndex = c.Isolation == "White highlights" ? 1 : 0;
             RemoveBackground.IsChecked = c.RemoveBackground; Threshold.Value = c.Threshold; Softness.Value = c.Softness;
-            Brightness.Value = c.Brightness; Thickness.Value = c.Thickness; SmoothEdges.IsChecked = c.Smooth; Speckles.IsChecked = c.RemoveSpeckles;
+            Brightness.Value = c.Brightness; Thickness.Value = c.StrokeWeight ?? c.Thickness;
+            EdgeSmoothing.Value = (c.EdgeSmoothing ?? (c.Smooth ? 1 : 0)) * 100; GapClosing.Value = c.GapClosing;
+            Speckles.IsChecked = c.RemoveSpeckles;
             DigitColor.SelectedIndex = c.Color == "Original" ? 1 : c.Color == "Custom" ? 2 : 0;
         }
         updating = false; UpdateSliderLabels();PopulateOutputInspector();
@@ -281,7 +287,9 @@ public partial class MainWindow : Window
     {
         if (!ready) return;
         ThresholdValue.Text = $"{Threshold.Value:0}"; SoftnessValue.Text = $"{Softness.Value:0}";
-        BrightnessValue.Text = $"{Brightness.Value:0.00}×"; ThicknessValue.Text = $"{Thickness.Value:+0;-0;0} px";
+        BrightnessValue.Text = $"{Brightness.Value:0.00}×"; ThicknessValue.Text = $"{Thickness.Value:+0.##;-0.##;0} px";
+        GapClosingValue.Text = GapClosing.Value == 0 ? "Off" : $"{GapClosing.Value:0.##} px";
+        EdgeSmoothingValue.Text = $"{EdgeSmoothing.Value:0}%";
         RefreshColorSwatches();
     }
     private void ReadCleanup()
@@ -289,7 +297,9 @@ public partial class MainWindow : Window
         if (!ready || updating || locked || Selected is not { } field) return;
         field.Cleanup = new Cleanup { Threshold = (int)Threshold.Value, Softness = (int)Softness.Value, Brightness = Brightness.Value,
             Isolation = IsolationMode.SelectedIndex == 1 ? "White highlights" : "Bright colors",
-            Thickness = (int)Thickness.Value, Smooth = SmoothEdges.IsChecked == true, RemoveSpeckles = Speckles.IsChecked == true,
+            Thickness = (int)Math.Round(Thickness.Value), StrokeWeight = Thickness.Value,
+            Smooth = EdgeSmoothing.Value > 0, EdgeSmoothing = EdgeSmoothing.Value / 100, GapClosing = GapClosing.Value,
+            RemoveSpeckles = Speckles.IsChecked == true,
             RemoveBackground = RemoveBackground.IsChecked == true, Color = ((ComboBoxItem)DigitColor.SelectedItem).Content.ToString()!, CustomColor = field.Cleanup.CustomColor }.Validated();
         field.OutputColor=null;
         field.Enabled = FieldEnabled.IsChecked == true;
@@ -316,7 +326,6 @@ public partial class MainWindow : Window
     }
     private void ResetCleanupClick(object sender, RoutedEventArgs e) { if (!locked && Selected is { } f) { f.Cleanup = new(); f.OutputColor=null; PopulateInspector(); Changed(); } }
     private void OutputsTabClick(object sender, RoutedEventArgs e) => WorkspaceTabs.SelectedIndex = 1;
-    private void ComparisonChanged(object sender, RoutedEventArgs e) { if(ready)RefreshPreview(); }
     private void ComparisonSizeChanged(object sender, SizeChangedEventArgs e)
     { ComparisonPanels.Columns=e.NewSize.Width<520?1:2; }
     private async void DetectClick(object sender, RoutedEventArgs e)
@@ -381,9 +390,27 @@ public partial class MainWindow : Window
         Notice.Text = drawing ? "Drag a rectangle around a scoreboard field." : "Drawing canceled.";
     }
     private void RemoveClick(object sender, RoutedEventArgs e)
+        => RemoveSelectedField();
+
+    private void RemoveSelectedField()
     {
         if (locked || Selected is not { } f) return;
         fields.Remove(f); SyncFields(); Changed();
+    }
+
+    private void FieldDeleteKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None ||
+            locked || Selected is null || EditingPerspective || drawing || Mouse.Captured is not null) return;
+        // Let text editors and open selectors handle their own Delete key.
+        for (DependencyObject? focus = Keyboard.FocusedElement as DependencyObject; focus is not null;
+             focus = focus is Visual ? VisualTreeHelper.GetParent(focus) : LogicalTreeHelper.GetParent(focus))
+        {
+            if (focus is System.Windows.Controls.Primitives.TextBoxBase or PasswordBox or ComboBox) return;
+        }
+        e.Handled = true;
+        // Holding Delete must not walk through the automatically selected next field.
+        if (!e.IsRepeat) RemoveSelectedField();
     }
     private Point NormalPoint(MouseEventArgs e)
     { var p = e.GetPosition(BoxCanvas); return new(Math.Clamp(p.X / VideoSurface.Width, 0, 1), Math.Clamp(p.Y / VideoSurface.Height, 0, 1)); }
@@ -415,6 +442,7 @@ public partial class MainWindow : Window
             var field = Selected is {} active && HitResizeCorner(active.Region,dragStart,hitX,hitY)>=0 ? active :
                 fields.Reverse().FirstOrDefault(f => HitResizeCorner(f.Region,dragStart,hitX,hitY)>=0 || ContainsPoint(f.Region,dragStart));
             if (field is null) return;
+            BoxCanvas.Focus();
             FieldList.SelectedItem = field; dragOriginal = field.Region;
             resizeCorner = HitResizeCorner(field.Region,dragStart,hitX,hitY);
             BoxCanvas.Cursor=FieldDragCursor(resizeCorner);
@@ -459,7 +487,7 @@ public partial class MainWindow : Window
         dragging = false; drawing = false; draft = null; DrawButton.Content = "+ Draw a field";
         BoxCanvas.ReleaseMouseCapture(); BoxCanvas.Cursor = Cursors.Arrow; RenderBoxes(); Changed();
     }
-    private void CanvasLostCapture(object sender, MouseEventArgs e) { if (e.OriginalSource==BoxCanvas && dragging) { dragging = false; cornerDragging=-1; draft = null; BoxCanvas.Cursor=Cursors.Arrow; RenderBoxes(); if (!EditingPerspective) Changed(); } }
+    private void CanvasLostCapture(object sender, MouseEventArgs e) { if(e.OriginalSource==BoxCanvas && fieldPanning)EndFieldPan(); if (e.OriginalSource==BoxCanvas && dragging) { dragging = false; cornerDragging=-1; draft = null; BoxCanvas.Cursor=Cursors.Arrow; RenderBoxes(); if (!EditingPerspective) Changed(); } }
     private void RenderBoxes()
     {
         if (!ready) return;
@@ -473,12 +501,12 @@ public partial class MainWindow : Window
     private void DrawBox(Crop crop, string label, string color, bool dashed, bool selected)
     {
         double w = VideoSurface.Width, h = VideoSurface.Height;
-        var rectangle = new Rectangle { Width = Math.Max(1, crop.Width * w), Height = Math.Max(1, crop.Height * h), Stroke = Brush(color), StrokeThickness = selected ? 4 : 2, Fill = new SolidColorBrush(Color.FromArgb(15, 100, 220, 180)), IsHitTestVisible = false };
+        var rectangle = new Rectangle { Width = Math.Max(1, crop.Width * w), Height = Math.Max(1, crop.Height * h), Stroke = Brush(color), StrokeThickness = CanvasUnits(selected ? 2 : 1), Fill = new SolidColorBrush(Color.FromArgb(15, 100, 220, 180)), IsHitTestVisible = false };
         if (dashed) rectangle.StrokeDashArray = [5, 3];
         Canvas.SetLeft(rectangle, crop.X * w); Canvas.SetTop(rectangle, crop.Y * h); BoxCanvas.Children.Add(rectangle);
-        var text = new Border { Background = Brush(color), Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(3), IsHitTestVisible = false,
-            Child = new TextBlock { Text = label, Foreground = Brush("#0D1822"), FontSize = Math.Max(18, w / 64), FontWeight = FontWeights.SemiBold } };
-        Canvas.SetLeft(text, crop.X * w); Canvas.SetTop(text, Math.Max(0, crop.Y * h - 34)); BoxCanvas.Children.Add(text);
+        var text = new Border { Background = Brush(color), Padding = new Thickness(CanvasUnits(5), CanvasUnits(2), CanvasUnits(5), CanvasUnits(2)), CornerRadius = new CornerRadius(CanvasUnits(3)), IsHitTestVisible = false,
+            Child = new TextBlock { Text = label, Foreground = Brush("#0D1822"), FontSize = CanvasUnits(11), FontWeight = FontWeights.SemiBold } };
+        Canvas.SetLeft(text, crop.X * w); Canvas.SetTop(text, Math.Max(0, crop.Y * h - CanvasUnits(22))); BoxCanvas.Children.Add(text);
         if (selected)
         {
             DrawResizeGrips(BoxCanvas,crop.X*w,crop.Y*h,crop.Width*w,crop.Height*h,CanvasUnits(1),color);
@@ -634,11 +662,13 @@ public partial class MainWindow : Window
             SyncFields(); PushPlan();
             FieldList.SelectedIndex = 0;
             if (FieldList.SelectedItems.Count != 1 || Selected != fields[0] || FieldName.Text != "Game clock") throw new Exception("Selection changed incorrectly after editing a field.");
-            if(WorkspaceTabs.Items.Count!=2 || !ComparisonSection.IsExpanded)throw new Exception("Expected two tabs and an expanded comparison.");
+            await CheckFieldZoom(directory);
+            await CheckFieldDelete(directory);
+            if(WorkspaceTabs.Items.Count!=3)throw new Exception("Expected three workspace tabs.");
             OutputMode.SelectedIndex=0;
             OutputsTabClick(this,new());
-            if(WorkspaceTabs.SelectedIndex!=1 || OutputPlacementInspector.Visibility!=Visibility.Visible)throw new Exception("Outputs navigation or inspector did not follow the two-tab layout.");
-            ComparisonSection.IsExpanded=true;RefreshPreview();
+            if(WorkspaceTabs.SelectedIndex!=1 || OutputPlacementInspector.Visibility!=Visibility.Visible)throw new Exception("Outputs navigation or inspector did not follow the three-tab layout.");
+            WorkspaceTabs.SelectedIndex=2;UpdateLayout();RefreshPreview();
             if(OriginalPreview.Source is null || CleanPreview.Source is null || ComparisonFieldName.Text!=fields[0].Name)throw new Exception("Selected-field comparison did not render.");
             FieldList.SelectedIndex=1;RefreshPreview();
             if(ComparisonFieldName.Text!=fields[1].Name || !ReferenceEquals(CleanPreview.Tag,engine.Preview.Fields[fields[1].Id]))throw new Exception("Comparison did not follow field selection.");
@@ -653,9 +683,9 @@ public partial class MainWindow : Window
             FieldList.SelectedIndex=-1;RefreshPreview();
             if(OriginalPreview.Source is not null || CleanPreview.Source is not null || ComparisonEmpty.Visibility!=Visibility.Visible)throw new Exception("Comparison retained the previous field after deselection.");
             FieldList.SelectedIndex=0;
-            ComparisonSection.IsExpanded=false;RefreshPreview();
-            if(OriginalPreview.Source is not null || CleanPreview.Source is not null)throw new Exception("Collapsed comparison retained rendered frames.");
-            for (int tab = 0; tab < 2; tab++)
+            WorkspaceTabs.SelectedIndex=1;RefreshPreview();
+            if(OriginalPreview.Source is not null || CleanPreview.Source is not null)throw new Exception("Inactive comparison retained rendered frames.");
+            for (int tab = 0; tab < 3; tab++)
             {
                 WorkspaceTabs.SelectedIndex = tab; await Task.Delay(300); RefreshPreview(); UpdateLayout();
                 var bitmap = new RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, PixelFormats.Pbgra32);
@@ -668,8 +698,8 @@ public partial class MainWindow : Window
             OpenLayout(fixturePath);
             for(int i=0;i<100 && engine.Preview.Fields.Count!=10;i++) await Task.Delay(100);
             if(kind!="Image" || fields.Count!=10 || IsolationMode.SelectedIndex!=1 || output) throw new Exception("Real scoreboard sample did not load as a stopped still image with white-highlight cleanup.");
-            WorkspaceTabs.SelectedIndex=1;ComparisonSection.IsExpanded=true;await Task.Delay(150);RefreshPreview();UpdateLayout();
-            ComparisonSection.BringIntoView();await Task.Delay(100);UpdateLayout();
+            WorkspaceTabs.SelectedIndex=2;await Task.Delay(150);RefreshPreview();UpdateLayout();
+            ComparisonPanels.BringIntoView();await Task.Delay(100);UpdateLayout();
             CaptureWindow(System.IO.Path.Combine(directory,"real-scoreboard-cleanup.png"));
             PerspectiveClick(this,new());
             if(!EditingPerspective || Inspector.IsEnabled || FieldActions.IsEnabled || output) throw new Exception("Perspective editor did not protect field geometry or stop outputs.");

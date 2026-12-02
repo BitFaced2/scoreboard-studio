@@ -109,6 +109,68 @@ Check("Thickness grows the silhouette and smoothing keeps intermediate alpha", (
     var smooth = FrameProcessor.Process(f, whole, plain with { Smooth = true });
     Require(smooth.Pixels[(5*10+5)*4+3] is > 0 and < 255, "Smoothing did not create soft edges.");
 });
+Check("Fractional digit weight and smoothing give gradual independent adjustments", () =>
+{
+    var f = Solid(20,20,0,0,0);
+    for(int y=5;y<15;y++) for(int x=8;x<12;x++) f.Pixels[(y*20+x)*4+2]=255;
+    byte At(Cleanup c,int x,int y) => FrameProcessor.Process(f,whole,c).Pixels[(y*20+x)*4+3];
+    Require(At(plain with {StrokeWeight=.25},7,10)==64 && At(plain with {StrokeWeight=.75},7,10)==191,
+        "Fractional growth must increase edge coverage gradually.");
+    Require(At(plain with {StrokeWeight=-.25},8,10)==191 && At(plain with {StrokeWeight=-.75},8,10)==64,
+        "Fractional thinning must reduce edge coverage gradually.");
+    var soft=plain with {EdgeSmoothing=.5};
+    Require(At(soft,7,10)>0 && At(soft,7,10)<At(plain with {Smooth=true},7,10),"Smoothing strength was not gradual.");
+    Require(At(plain with {Thickness=1},7,4)==255,"Legacy square thickness changed.");
+    Require(At(plain with {StrokeWeight=1},7,4) is >0 and <255,"Refined weight still has hard square corners.");
+    Require(At(plain with {StrokeWeight=1},7,10)==255,"Rounding weakened a straight stroke.");
+});
+Check("Gap closing repairs breaks while preserving larger openings, dots and original color", () =>
+{
+    var f=Solid(30,24,0,0,0);
+    void Light(int x,int y) { f.Pixels[(y*30+x)*4+2]=255; }
+    for(int y=3;y<=20;y++) for(int x=3;x<=16;x++)
+        if((x<=5 || x>=14 || y<=5 || y>=18) && y!=11) Light(x,y);
+    for(int y=6;y<=7;y++) for(int x=23;x<=24;x++) Light(x,y);
+    for(int y=16;y<=17;y++) for(int x=23;x<=24;x++) Light(x,y);
+    var result=FrameProcessor.Process(f,whole,plain with {GapClosing=1,Color="Original"});
+    byte Alpha(int x,int y) => result.Pixels[(y*30+x)*4+3];
+    Require(Alpha(4,11)==255 && result.Pixels[(11*30+4)*4+2]==255,"Break was not repaired in the source color.");
+    Require(Alpha(10,12)==0 && Alpha(23,12)==0 && Alpha(23,6)==255 && Alpha(23,16)==255,
+        "Gap closing filled a large opening or merged colon dots.");
+    Require(f.Pixels[(11*30+4)*4+2]==0,"Cleanup changed the original input.");
+});
+Check("Shape adjustments preserve dimensions and bypass full-color input without retaining old frames", () =>
+{
+    var full=Solid(9,13,180,60,30,123);
+    var c=plain with {StrokeWeight=1.25,EdgeSmoothing=.65,GapClosing=1.5,Color="Original",RemoveBackground=false};
+    var result=FrameProcessor.Process(full,whole,c);
+    Require(result.Width==10 && result.Height==13,"Shape controls resized the crop.");
+    for(int y=0;y<13;y++)
+    {
+        Require(result.Pixels.AsSpan(y*40,36).SequenceEqual(full.Pixels.AsSpan(y*36,36)),"Background bypass altered camera pixels.");
+        Require(result.Pixels[y*40+39]==0,"Odd-width padding became visible.");
+    }
+    var empty=FrameProcessor.Process(Solid(9,13,0,0,0),whole,c with {RemoveBackground=true});
+    Require(empty.Pixels.Where((_,i)=>i%4==3).All(a=>a==0),"Shape cleanup left old digits in a blank frame.");
+});
+Check("Digit shape settings validate and survive setup saving without changing placements", () =>
+{
+    var invalid=new Cleanup {StrokeWeight=double.NaN,EdgeSmoothing=double.PositiveInfinity,GapClosing=-3}.Validated();
+    Require(invalid.StrokeWeight==0 && invalid.EdgeSmoothing==0 && invalid.GapClosing==0,"Invalid shape values were accepted.");
+    var limits=new Cleanup {StrokeWeight=100,EdgeSmoothing=100,GapClosing=100}.Validated();
+    Require(limits.StrokeWeight==3 && limits.EdgeSmoothing==1 && limits.GapClosing==2,"Shape limits were not enforced.");
+    string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json");
+    try
+    {
+        var field=new ScoreField {Region=new(.2,.3,.1,.2),OutputRegion=new(.6,.5,.2,.1),
+            Cleanup=new() {StrokeWeight=.75,EdgeSmoothing=.35,GapClosing=.5}};
+        new Layout {Fields=[field]}.Save(path);
+        var loaded=Layout.Load(path).Fields[0];
+        Require(loaded.Cleanup==field.Cleanup && loaded.Region==field.Region && loaded.OutputRegion==field.OutputRegion,
+            "Shape save/load changed settings or placement.");
+    }
+    finally {File.Delete(path);File.Delete(path+".tmp");}
+});
 Check("Detector proposes separated regions without hard-coded coordinates", () =>
 {
     var f = Solid(640,360,0,0,0);

@@ -135,8 +135,8 @@ y=para('The app starts with no source or fields. Connect a feed or load your sav
 left=y; right=y
 left=heading('1 / Source and field list',left,48,245)
 left=para('Connect an NDI source, or use <b>Load image or video</b>. Select the field you want to edit in <b>Your fields</b>.',48,left,245,10)-12
-left=heading('2 / Two work areas',left,48,245)
-left=para('<b>Fields:</b> camera setup and crop boxes. <b>Outputs:</b> appearance, placement and NDI. Expand <b>Before / After</b> to compare the selected field.',48,left,245,10)
+left=heading('2 / Three work areas',left,48,245)
+left=para('<b>Fields:</b> camera setup and crop boxes. <b>Outputs:</b> placement and NDI. The third tab, <b>Before / After</b>, compares the selected field.',48,left,245,10)
 right=heading('3 / Field settings',right,319,245)
 right=para('Six groups separate field settings, crop, output position, background removal, digit appearance and edges. All start expanded; click a heading to collapse or reopen it.',319,right,245,10)-12
 right=heading('4 / Top and bottom bars',right,319,245)
@@ -150,7 +150,7 @@ y=step(3,'Correct the angle first','If the board is tilted or trapezoidal, open 
 y=step(4,'Review the initial boxes','The first source in a fresh app session gets automatic boxes once. After that, they stay fixed. Click <b>+ Draw a field</b> and drag a rectangle to add one. Drag inside an existing box to move it, or any of its four round corner pins to resize.',y)
 y=step(5,'Name and review each field','Use names such as Game Clock, Home Score and Period. Leave room for every possible digit, including a third score digit and a clock switching to tenths. Check <b>Include in NDI outputs</b> for the fields you want to send.',y)
 y=note('Initial detection and rescans','Edits, camera motion and looping never restart detection. Saved layouts skip initial detection. Applying or resetting straightening rescans once (page 4). For a manual rescan, use <b>Field detection > Find fields > Replace fields with suggestions</b>. <b>Undo detection</b> restores the previous list.',y)
-para('To delete a field, select it under <b>Your fields</b> and click <b>Remove selected field</b> at the bottom left. Repeat as needed, then save. Detection creates editable boxes; it does not identify field meanings.',48,y,size=10,color=MUTED)
+para('To delete a field, select it under <b>Your fields</b> and press <b>Delete</b> or click <b>Remove selected field</b>. Delete still edits text normally. Live lock protects fields. The Fields preview supports wheel zoom, Space + drag to pan, <b>Zoom to selected</b> and <b>Fit frame</b>; zoom never changes crop positions.',48,y,size=10,color=MUTED)
 
 # 04 / perspective
 y=begin(4,'Straighten an angled camera','Four corner points turn the selected scoreboard plane into a rectangle.')
@@ -161,15 +161,15 @@ y=step(2,'Apply and review the new fields','Choose dimensions matching the board
 note('Review before restarting outputs','Opening this editor stops NDI outputs. Wait for the rescan, check the boxes and start outputs explicitly. Enable stabilization again if needed (page 10). Playback and stabilization do not repeat detection. Correction cannot recover detail or fix lens distortion.',y)
 
 # 05 / cleanup
-y=begin(5,'Clean up the digits','Select a field, open Outputs and expand Before / After.')
+y=begin(5,'Clean up the digits','Select a field and open the Before / After tab.')
 # Detail image is from the actual current app; it is placed without editing.
 y=picture(SHOT/'real-scoreboard-cleanup.png',48,y,516,215)-9
-y=para('Before / After, below the output preview, follows your selected field in both output modes. It shows cleanup before output sizing. Use the right-hand sections to adjust the digits.',48,y,516,9,MUTED)-13
+y=para('The Before / After tab follows your selected field in both output modes. It shows cleanup before output sizing. Use the right-hand sections to adjust the digits.',48,y,516,9,MUTED)-13
 y=row('Isolation mode','Use <b>Bright colors</b> for saturated red or amber LEDs on dark panels. Use <b>White highlights</b> for white digit cores surrounded by colored glow.',y)
 y=row('Background cutoff','Raise it until the panel disappears. If digit segments fade, lower it. Adjust each field separately.',y)
-y=row('Edge softness','Controls how gradually pixels become opaque above the cutoff. Too much can make weak digits faint.',y)
+y=row('Cutoff softness','Controls how gradually pixels become opaque above the cutoff. Too much can make weak digits faint.',y)
 y=row('Brightness & color','<b>Choose digit color</b> opens the wheel and presets. <b>Use color</b> applies the shade at 1x brightness in both output modes. <b>Digit appearance</b> is the single color control. Raising brightness can wash out colors.',y)
-y=row('Thickness & smoothing','Use small thickness changes and Smooth edges for readability. Remove isolated speckles suppresses small dots; check that decimal points survive.',y)
+y=row('Digit shape','Try Digit weight +0.5 to +1 px and Edge smoothing 25-50%. Close small gaps repairs tiny breaks; start at zero. Excessive weight or gap closing can fill openings. Check decimal points after speckle removal.',y)
 y=para('<b>Preview background</b> offers Checkerboard, Dark, Light, and a Custom color wheel. It changes previews only; NDI stays transparent. <b>Apply cleanup to all fields</b> and <b>Reset cleanup</b> stay at the bottom of the right panel. Apply copies the selected field\'s cleanup settings to every field.',48,y-14,516,10)
 
 # 06 / vmix

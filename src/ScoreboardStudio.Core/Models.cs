@@ -27,6 +27,12 @@ public sealed record Cleanup
     public double Brightness { get; set; } = 1;
     public int Thickness { get; set; }
     public bool Smooth { get; set; }
+    // Null preserves legacy square thickness / smoothing behavior. Explicit
+    // StrokeWeight uses the refined circular silhouette.
+    // Keep those legacy properties in saved setups for older app versions.
+    public double? StrokeWeight { get; set; }
+    public double? EdgeSmoothing { get; set; }
+    public double GapClosing { get; set; }
     public bool RemoveSpeckles { get; set; } = true;
     public bool RemoveBackground { get; set; } = true;
     public string Color { get; set; } = "White";
@@ -37,6 +43,9 @@ public sealed record Cleanup
         Threshold = Math.Clamp(Threshold, 0, 254), Softness = Math.Clamp(Softness, 1, 128),
         Brightness = Math.Clamp(double.IsFinite(Brightness) ? Brightness : 1, .25, 3),
         Thickness = Math.Clamp(Thickness, -2, 3),
+        StrokeWeight = StrokeWeight is {} weight ? Math.Clamp(double.IsFinite(weight) ? weight : 0, -2, 3) : null,
+        EdgeSmoothing = EdgeSmoothing is {} smoothing ? Math.Clamp(double.IsFinite(smoothing) ? smoothing : 0, 0, 1) : null,
+        GapClosing = Math.Clamp(double.IsFinite(GapClosing) ? GapClosing : 0, 0, 2),
         Color = Color is "Original" or "Custom" ? Color : "White",
         CustomColor = System.Text.RegularExpressions.Regex.IsMatch(CustomColor ?? "", "^#[0-9a-fA-F]{6}$") ? CustomColor! : "#FFFFFF"
     };

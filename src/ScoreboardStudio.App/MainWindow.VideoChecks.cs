@@ -114,6 +114,10 @@ public partial class MainWindow
             }
             report.Add("PASS: larger recorded-image shifts and return to the original view recovered without replacing the reference.");
             int seconds=int.TryParse(Arg("--soak-seconds"),out var requested)?Math.Clamp(requested,3,600):3;
+            // Exercise the full shape path on moving pixels, including its strongest settings.
+            var previousCleanup=fields.Select(f=>f.Cleanup with {}).ToArray();
+            foreach(var f in fields) f.Cleanup=f.Cleanup with {StrokeWeight=3,GapClosing=2,EdgeSmoothing=1};
+            Changed();
             var process=Process.GetCurrentProcess();process.Refresh();long memoryStart=process.PrivateMemorySize64;
             int healthyFrames=0,samples=0;double processingTotal=0;
             for(int sample=0;sample<seconds*5;sample++)
@@ -127,13 +131,20 @@ public partial class MainWindow
             report.Add($"Playback soak: {seconds}s, {healthyFrames}/{samples} tracked frames, processing {processingTotal/samples:0.0} ms average; private memory {memoryStart/1048576} -> {memoryEnd/1048576} MiB.");
             Require(healthyFrames>=samples*.8,"Stabilization lost the stationary recorded scoreboard too often: "+engine.Preview.StabilizationStatus);
             Require(memoryEnd-memoryStart<250L*1024*1024,"Playback memory grew by more than 250 MiB during the soak.");
+            for(int i=0;i<fields.Count;i++) fields[i].Cleanup=previousCleanup[i];
+            Changed();
             StabilizeClick(this,new());
             await Task.Delay(300);
             await Until(()=>engine.Preview.Fields.Count==fields.Count,"Video crops were not produced.");
             var previous=Hash(engine.Preview.Fields[fields[0].Id]);
             await Until(()=>Hash(engine.Preview.Fields[fields[0].Id])!=previous,"Cleaned video did not update.");
             report.Add("PASS: direct file decoding and moving cleaned fields.");
-            WorkspaceTabs.SelectedIndex=1;ComparisonSection.IsExpanded=true; await Task.Delay(300);RefreshPreview();UpdateLayout();
+            WorkspaceTabs.SelectedIndex=0;RefreshPreview();UpdateLayout();ZoomSelectedFieldClick(this,new());
+            var zoomView=fieldView;var sourceFrame=SourceImage.Tag;
+            await Task.Delay(250);RefreshPreview();
+            Require(!ReferenceEquals(sourceFrame,SourceImage.Tag) && fieldView==zoomView,"Fields zoom froze the video or changed framing during playback.");
+            report.Add("PASS: Fields zoom keeps live playback updating at fixed framing.");
+            WorkspaceTabs.SelectedIndex=2; await Task.Delay(300);RefreshPreview();UpdateLayout();
             Require(OriginalPreview.Source is not null&&ReferenceEquals(CleanPreview.Tag,engine.Preview.Fields[Selected!.Id]),"Live comparison did not show the selected cleaned frame.");
             var comparisonFrame=CleanPreview.Tag;await Task.Delay(250);RefreshPreview();
             Require(!ReferenceEquals(comparisonFrame,CleanPreview.Tag),"Live comparison stopped updating during playback.");

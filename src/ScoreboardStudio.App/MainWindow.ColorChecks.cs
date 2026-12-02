@@ -20,8 +20,11 @@ public partial class MainWindow
             WindowState=WindowState.Normal;
             var args=Environment.GetCommandLineArgs();int index=Array.IndexOf(args,"--test-layout");
             OpenLayout(args[index+1]);OutputMode.SelectedIndex=0;WorkspaceTabs.SelectedIndex=1;
+            await CheckDigitShape(directory);
+            report.Add("PASS: digit shape slider editing, live engine pixels/cache, selection, lock, background bypass, apply-all, reset, and setup round-trip preserve crop/output positions.");
+            OpenLayout(args[index+1]);OutputMode.SelectedIndex=0;WorkspaceTabs.SelectedIndex=1;
             var sections=new[]{FieldSection,CropSection,OutputPlacementInspector,CleanupSection,DigitAppearanceSection,EdgeSection};
-            Require(sections.Concat(new[]{NdiSourceSection,CameraSection,DetectionSection,ComparisonSection}).All(section=>section.IsExpanded),"Sections must start expanded.");
+            Require(sections.Concat(new[]{NdiSourceSection,CameraSection,DetectionSection}).All(section=>section.IsExpanded),"Sections must start expanded.");
             foreach(var section in sections) section.IsExpanded=true;
             var field=fields[0];FieldList.SelectedItem=field;
             field.Cleanup=field.Cleanup with {Brightness=2,Color="Custom",CustomColor="#AAAAAA"};field.OutputColor="#FFFFFF";
@@ -115,8 +118,13 @@ public partial class MainWindow
             Width=1000;Height=780;WorkspaceTabs.SelectedIndex=0;await Task.Delay(150);UpdateLayout();
             Require(SourceScroll.ExtentWidth<=SourceScroll.ViewportWidth+.5,"Source controls overflow horizontally.");
             Require(FieldToolsScroll.ExtentWidth<=FieldToolsScroll.ViewportWidth+.5,"Camera/detection tools overflow horizontally.");
-            Require(FieldList.ActualHeight>60&&SourcePreviewBorder.ActualHeight>80,"Expanded tools obscured fields or preview.");
             CaptureWindow(Path.Combine(directory,"workspace-tools-small.png"));
+            Require(FieldList.ActualHeight>60&&SourcePreviewBorder.ActualHeight>80,$"Expanded tools obscured fields or preview: list={FieldList.ActualHeight:0}, preview={SourcePreviewBorder.ActualHeight:0}.");
+            FieldWorkspaceScroll.ScrollToBottom();UpdateLayout();
+            var previewBounds=SourcePreviewBorder.TransformToAncestor(FieldWorkspaceScroll).TransformBounds(new Rect(SourcePreviewBorder.RenderSize));
+            Require(previewBounds.Top>=0 && previewBounds.Bottom<=FieldWorkspaceScroll.ActualHeight,"Small-window source preview cannot be brought fully into view.");
+            CaptureWindow(Path.Combine(directory,"workspace-preview-small.png"));
+            FieldWorkspaceScroll.ScrollToTop();
             WorkspaceTabs.SelectedIndex=1;await Task.Delay(150);UpdateLayout();
             Require(CanvasControls.IsVisible,"Guide settings are inaccessible in Single Input mode.");
             var outputScroll=(ScrollViewer)((TabItem)WorkspaceTabs.Items[1]).Content;
