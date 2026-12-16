@@ -22,33 +22,64 @@ public partial class MainWindow
             {for(int i=0;i<200;i++){if(condition())return;await Task.Delay(50);}throw new Exception(message);}
             var resizeBox=new Crop(.2,.2,.4,.4);
             Point[] resizePoints=[new(.2,.2),new(.6,.2),new(.6,.6),new(.2,.6)];
+            BoxHandle[] corners=[BoxHandle.TopLeft,BoxHandle.TopRight,BoxHandle.BottomRight,BoxHandle.BottomLeft];
             for(int corner=0;corner<4;corner++)
             {
-                Require(HitResizeCorner(resizeBox,resizePoints[corner],.02,.02)==corner,"Corner hit selection failed.");
-                var resized=ResizeOrMoveBox(resizeBox,.05,.03,corner,.005,.005);
+                var handle=corners[corner];
+                Require(HitBox(resizeBox,resizePoints[corner],.02,.02)==handle,"Corner hit selection failed.");
+                var resized=ResizeOrMoveBox(resizeBox,.05,.03,handle,.005,.005);
                 bool left=corner is 0 or 3,top=corner is 0 or 1;
                 Require(Math.Abs(resized.X-(left?.25:.2))<1e-9 && Math.Abs(resized.Y-(top?.23:.2))<1e-9 &&
                     Math.Abs(resized.Width-(left?.35:.45))<1e-9 && Math.Abs(resized.Height-(top?.37:.43))<1e-9,"Resize moved the opposite corner.");
                 foreach(double delta in new[]{-2.0,2.0})
                 {
-                    var bounded=ResizeOrMoveBox(resizeBox,delta,delta,corner,.005,.005);
+                    var bounded=ResizeOrMoveBox(resizeBox,delta,delta,handle,.005,.005);
                     Require(bounded.X>=0 && bounded.Y>=0 && bounded.X+bounded.Width<=1.00000001 && bounded.Y+bounded.Height<=1.00000001 &&
                         bounded.Width>=.00499999 && bounded.Height>=.00499999,"Corner crossed its anchor or escaped bounds.");
                 }
                 var field=new ScoreField {Region=resizeBox,OutputRegion=resizeBox,OutputSlot="old target"};
-                MoveOutputField(field,resizeBox,.05,.03,corner);
+                MoveOutputField(field,resizeBox,.05,.03,handle);
                 Require(field.OutputRegion==resized && field.Region==resizeBox && field.OutputSlot is null,"Output corner resize changed the source crop or retained the target.");
+                var wide=new Crop(.2,.2,.4,.2);
+                foreach(double delta in new[]{-2.0,.1,2.0})
+                {
+                    var scaled=ResizeOrMoveBox(wide,left ? -delta : delta,0,handle,.005,.005,new Size(1920,1080));
+                    Require(Math.Abs(scaled.Width-2*scaled.Height)<1e-9 && scaled.Height>=.00499999 &&
+                        scaled.X>=0 && scaled.Y>=0 && scaled.X+scaled.Width<=1.00000001 && scaled.Y+scaled.Height<=1.00000001 &&
+                        Math.Abs((left ? scaled.X+scaled.Width : scaled.X)-(left ? .6 : .2))<1e-9 &&
+                        Math.Abs((top ? scaled.Y+scaled.Height : scaled.Y)-(top ? .4 : .2))<1e-9 &&
+                        (delta<0 ? scaled.Height<.005001 : scaled.Width>wide.Width),"Proportional resize lost the anchor, ratio or bounds.");
+                }
+                MoveOutputField(field,wide,left ? -.1 : .1,0,handle,true);
+                Require(field.OutputRegion is {} result && result.Width>wide.Width && Math.Abs(result.Width-2*result.Height)<1e-9 &&
+                    field.Region==resizeBox,"Shift resize distorted the output or changed the crop.");
             }
-            Require(HitResizeCorner(resizeBox,new(.19,.19),.02,.02)==0,"Corner cannot be grabbed just outside the outline.");
-            Require(HitResizeCorner(resizeBox,new(.4,.4),.02,.02)==-1,"Box interior should move, not resize.");
-            var moved=ResizeOrMoveBox(resizeBox,.1,.1,-1,.005,.005);
+            (BoxHandle Handle,Point Pointer,Crop Expected)[] edges=[
+                (BoxHandle.Left,new(.198,.4),new(.25,.2,.35,.4)),
+                (BoxHandle.Right,new(.6,.4),new(.2,.2,.45,.4)),
+                (BoxHandle.Top,new(.4,.2),new(.2,.23,.4,.37)),
+                (BoxHandle.Bottom,new(.4,.6),new(.2,.2,.4,.43))];
+            foreach(var (handle,pointer,expected) in edges)
+            {
+                Require(HitBox(resizeBox,pointer,.02,.02)==handle,"Edge hit selection failed.");
+                var resized=ResizeOrMoveBox(resizeBox,.05,.03,handle,.005,.005,new Size(1920,1080));
+                Require(Math.Abs(resized.X-expected.X)<1e-9 && Math.Abs(resized.Y-expected.Y)<1e-9 &&
+                    Math.Abs(resized.Width-expected.Width)<1e-9 && Math.Abs(resized.Height-expected.Height)<1e-9,"Edge drag changed another side.");
+                Require(FieldDragCursor(handle)==(handle is BoxHandle.Left or BoxHandle.Right ? Cursors.SizeWE : Cursors.SizeNS),"Wrong edge cursor.");
+            }
+            Require(HitBox(resizeBox,new(.19,.19),.02,.02)==BoxHandle.TopLeft,"Corner cannot be grabbed just outside the outline.");
+            Require(HitBox(resizeBox,new(.4,.4),.02,.02)==BoxHandle.Move,"Box interior should move, not resize.");
+            Require(HitBox(new(.2,.2,.01,.01),new(.205,.205),.02,.02)==BoxHandle.Move,"Tiny field cannot be moved.");
+            var moved=ResizeOrMoveBox(resizeBox,.1,.1,BoxHandle.Move,.005,.005);
             Require(Math.Abs(moved.X-.3)<1e-9 && Math.Abs(moved.Y-.3)<1e-9 && moved.Width==resizeBox.Width && moved.Height==resizeBox.Height,"Box movement failed.");
             foreach(double scale in new[]{.25,.5,1.0,2.0})
             {
                 var nearby=new Point(.6+20/scale/1920,.6+20/scale/1080);
-                Require(HitResizeCorner(resizeBox,nearby,FieldCornerGrabRadius/scale/1920,FieldCornerGrabRadius/scale/1080)==2,"Scaled corner grab area is too small.");
+                Require(HitBox(resizeBox,nearby,FieldCornerGrabRadius/scale/1920,FieldCornerGrabRadius/scale/1080)==BoxHandle.BottomRight,"Scaled corner grab area is too small.");
             }
-            Require(FieldDragCursor(0)==Cursors.SizeNWSE && FieldDragCursor(1)==Cursors.SizeNESW && FieldDragCursor(2)==Cursors.SizeNWSE && FieldDragCursor(3)==Cursors.SizeNESW,"Corner cursor directions are wrong.");
+            Require(FieldDragCursor(BoxHandle.TopLeft)==Cursors.SizeNWSE && FieldDragCursor(BoxHandle.TopRight)==Cursors.SizeNESW &&
+                FieldDragCursor(BoxHandle.BottomRight)==Cursors.SizeNWSE && FieldDragCursor(BoxHandle.BottomLeft)==Cursors.SizeNESW,"Corner cursor directions are wrong.");
+            report.Add("PASS: all four edge drags, tiny box movement and proportional corner resizing at both limits.");
             var gripCanvas=new System.Windows.Controls.Canvas();
             DrawResizeGrips(gripCanvas,0,0,400,200,2,"#62F0C5");
             Require(gripCanvas.Children.OfType<System.Windows.Shapes.Ellipse>().Count()==4 && gripCanvas.Children.OfType<System.Windows.Shapes.Ellipse>().All(pin=>pin.Width==28 && System.Windows.Controls.Panel.GetZIndex(pin)==100),"Round pins are missing or obscured by labels.");
@@ -127,6 +158,44 @@ public partial class MainWindow
                 "Returning to close-up lost the offscreen notice or changed field geometry.");
             report.Add("PASS: Close-up enlarges the guide despite distant fields; wheel zoom recovers the full canvas, Fit canvas and Zoom to selected work, and all crops and placements remain unchanged.");
             Require(scorebugGuide?.Slots.Count==8&&outputSettings.Width==1920&&outputSettings.Height==1080,"Tipoff guide geometry did not load.");
+            var snapField=fields.Single(f=>GuideKey(f.Name)=="homescore");
+            FieldList.SelectedItem=snapField;
+            FieldName.Text="Field 999"; RenameField(this,new());
+            FieldName.Text="Home Score"; RenameField(this,new());
+            Require(snapField.OutputSlot=="HomeScore" && snapField.Region==crops[snapField.Id],"Name failed to snap to HomeScore.");
+            FieldName.Text="Field 999"; RenameField(this,new());
+            GuideTarget.SelectedItem=scorebugGuide!.Slots.Single(s=>s.Name=="AwayScore");
+            Require(snapField.Name=="Field 999","Duplicate target name was assigned.");
+            GuideTarget.SelectedItem=scorebugGuide.Slots.Single(s=>s.Name=="HomeScore");
+            Require(snapField.Name=="HomeScore" && snapField.Region==crops[snapField.Id],"Guide target did not name a placeholder.");
+            SnapNames.IsChecked=false;
+            FieldName.Text="GameClock"; RenameField(this,new());
+            Require(snapField.OutputSlot=="HomeScore","Turning off name snapping still moved the field.");
+            SnapNames.IsChecked=true;
+            FieldName.Text="Home score"; RenameField(this,new());
+            report.Add("PASS: name snapping, target naming and duplicate name protection.");
+            var savedFields=fields.Select(f=>f.Snapshot()).ToArray();
+            PerspectiveClick(this,new());
+            perspectiveDraft = new() {Enabled=true, TopLeft=new(.005,.005), BottomRight=new(.99,.995)};
+            MatchBoardSizeClick(this,new());
+            var preview = CreatePerspectivePreview(perspectiveFrame!, ReadPerspectiveDraft()!);
+            Require(preview.Content is System.Windows.Controls.Viewbox { Child: System.Windows.Controls.Canvas overlay }
+                && overlay.Children.Count == savedFields.Length && overlay.Background is System.Windows.Media.ImageBrush
+                && !perspective.Enabled && fields.All(f=>f.Region==crops[f.Id]), "Preview lost crops or applied the draft.");
+            preview.Close();
+            ApplyPerspectiveClick(this,new());
+            await perspectiveDetectionTask;
+            Require(perspective.Enabled && fields.Count==savedFields.Length && fields[0].Region!=savedFields[0].Region,
+                "Keystone did not map all crops.");
+            foreach(var original in savedFields)
+            {
+                var mapped=fields.Single(f=>f.Id==original.Id);
+                Require(mapped.Name==original.Name && mapped.Cleanup==original.Cleanup && mapped.OutputSlot==original.OutputSlot &&
+                    mapped.OutputRegion==original.OutputRegion && mapped.Enabled==original.Enabled,"Keystone changed field settings.");
+            }
+            UndoDetectionClick(this,new());
+            Require(!perspective.Enabled && fields.All(f=>f.Region==crops[f.Id]),"Undo did not restore original crops.");
+            report.Add("PASS: keystone preserves field identities, styles and placements, and undo restores exact crops.");
             var digitStyles=fields.ToDictionary(f=>f.Id,f=>f.Cleanup);
             WorkspaceTabs.SelectedIndex=1;MatchGuideClick(this,new());
             Require(fields.All(f=>f.OutputColor is null&&f.Cleanup==digitStyles[f.Id]),"Guide placement changed digit appearance.");

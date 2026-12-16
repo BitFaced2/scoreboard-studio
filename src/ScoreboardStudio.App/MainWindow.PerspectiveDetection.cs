@@ -9,7 +9,7 @@ public partial class MainWindow
     private Task perspectiveDetectionTask = Task.CompletedTask;
     private PerspectiveSettings? beforeDetectionPerspective;
 
-    private async Task ReevaluatePerspectiveFields(VideoFrame rawFrame, PerspectiveSettings previousPerspective)
+    private async Task ReevaluatePerspectiveFields(VideoFrame rawFrame, PerspectiveSettings previousPerspective, List<ScoreField>? retained)
     {
         var correction = perspective with { };
         var previousFields = fields.Select(f => f.Snapshot()).ToArray();
@@ -19,6 +19,18 @@ public partial class MainWindow
         beforeDetectionPerspective = previousPerspective;
         UndoDetection.Content = "Undo correction";
         UndoDetection.Visibility = Visibility.Visible;
+        if (retained is not null)
+        {
+            var selectedId = Selected?.Id;
+            fields.Clear();
+            foreach (var field in retained) fields.Add(field);
+            SyncFields();
+            if (fields.FirstOrDefault(f=>f.Id == selectedId) is {} selected) FieldList.SelectedItem = selected;
+            PopulateInspector(); Changed();
+            DetectionHint.Text = "";
+            Notice.Text = $"Kept {fields.Count} of {previousFields.Length} fields. Output positions are unchanged. Undo correction restores the previous view and fields.";
+            return;
+        }
         perspectiveDetectionPending = true;
         DetectionHint.Text = "Finding fields in the corrected view...";
         Notice.Text = "Updating field positions and count for this view. Outputs remain stopped.";
@@ -55,20 +67,28 @@ public partial class MainWindow
         }
     }
 
-    private static FieldDetector.Detection DetectCorrectedFields(VideoFrame frame, PerspectiveSettings correction)
+    private static PerspectiveSettings BoardSize(VideoFrame frame, PerspectiveSettings correction)
     {
-        if (!correction.Enabled) return FieldDetector.DetectAutomatic(frame);
         double Distance(NormalPoint a, NormalPoint b) => Math.Sqrt(
             Math.Pow((a.X-b.X)*frame.Width,2)+Math.Pow((a.Y-b.Y)*frame.Height,2));
         var corners = correction.Corners();
         // Detect at the board's captured resolution and proportions. Stretching
         // a small board to a wide output otherwise separates individual LEDs.
         // Normalized boxes transfer directly to any chosen corrected size.
-        var detectionView = correction with {
+        return correction with {
             Width = Math.Clamp((int)Math.Round((Distance(corners[0],corners[1])+Distance(corners[3],corners[2]))/2),32,4096),
             Height = Math.Clamp((int)Math.Round((Distance(corners[0],corners[3])+Distance(corners[1],corners[2]))/2),32,2160)
         };
-        var board = PerspectiveTransform.Apply(frame,detectionView);
+    }
+
+    private static FieldDetector.Detection DetectCorrectedFields(VideoFrame frame, PerspectiveSettings correction,
+        string? isolation = null, int threshold = 125)
+    {
+        FieldDetector.Detection Scan(VideoFrame input) => isolation is null
+            ? FieldDetector.DetectAutomatic(input)
+            : new(FieldDetector.Detect(input, threshold, isolation), isolation, threshold);
+        if (!correction.Enabled) return Scan(frame);
+        var board = PerspectiveTransform.Apply(frame,BoardSize(frame,correction));
         // Retain the camera-sized search scale used by initial detection, with
         // only the chosen board visible. This keeps LED grouping consistent
         // when the operator crops away duplicate boards.
@@ -76,7 +96,7 @@ public partial class MainWindow
         var pixels=new byte[width*height*4];
         for(int y=0;y<board.Height;y++)
             Buffer.BlockCopy(board.Pixels,y*board.Width*4,pixels,y*width*4,board.Width*4);
-        var detection=FieldDetector.DetectAutomatic(new(width,height,pixels));
+        var detection=Scan(new(width,height,pixels));
         var regions=detection.Regions.Select(r=>new Crop(
             r.X*width/board.Width,r.Y*height/board.Height,
             r.Width*width/board.Width,r.Height*height/board.Height).Clamp()).ToList();
@@ -126,27 +146,6 @@ public partial class MainWindow
         return result;
     }
 
-    private static Crop CameraBounds(Crop region, PerspectiveSettings view)
-    {
-        if (!view.Enabled) return region;
-        var p = view.Corners();
-        double dx1=p[1].X-p[2].X, dx2=p[3].X-p[2].X, dx3=p[0].X-p[1].X+p[2].X-p[3].X;
-        double dy1=p[1].Y-p[2].Y, dy2=p[3].Y-p[2].Y, dy3=p[0].Y-p[1].Y+p[2].Y-p[3].Y;
-        double g=0,h=0;
-        if (Math.Abs(dx3)+Math.Abs(dy3)>1e-12)
-        {
-            double determinant=dx1*dy2-dx2*dy1;
-            g=(dx3*dy2-dx2*dy3)/determinant; h=(dx1*dy3-dx3*dy1)/determinant;
-        }
-        NormalPoint Map(double u,double v)
-        {
-            double denominator=g*u+h*v+1;
-            return new(((p[1].X-p[0].X+g*p[1].X)*u+(p[3].X-p[0].X+h*p[3].X)*v+p[0].X)/denominator,
-                ((p[1].Y-p[0].Y+g*p[1].Y)*u+(p[3].Y-p[0].Y+h*p[3].Y)*v+p[0].Y)/denominator);
-        }
-        var corners = new[]{Map(region.X,region.Y),Map(region.X+region.Width,region.Y),
-            Map(region.X+region.Width,region.Y+region.Height),Map(region.X,region.Y+region.Height)};
-        double x=corners.Min(c=>c.X),y=corners.Min(c=>c.Y);
-        return new(x,y,corners.Max(c=>c.X)-x,corners.Max(c=>c.Y)-y);
-    }
+    private static Crop CameraBounds(Crop region, PerspectiveSettings view) =>
+        PerspectiveTransform.MapCrop(region, view, new()) ?? region;
 }

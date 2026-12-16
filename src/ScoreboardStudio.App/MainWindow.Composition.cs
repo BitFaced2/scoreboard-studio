@@ -16,7 +16,7 @@ public partial class MainWindow
     private ScorebugGuide? scorebugGuide;
     private string? guidePath,guideWarning;
     private bool compositionUpdating,compositionDragging;
-    private int compositionResizeCorner=-1;
+    private BoxHandle compositionHandle;
     private Point compositionStart;
     private Crop? compositionOriginal;
     private Crop compositionView=new(0,0,1,1);
@@ -50,6 +50,7 @@ public partial class MainWindow
         if(!ready)return;
         compositionUpdating=true;
         OutputPlacementInspector.Visibility=outputSettings.Mode=="Combined"&&WorkspaceTabs.SelectedIndex==1?Visibility.Visible:Visibility.Collapsed;
+        SnapNames.Visibility = outputSettings.Mode == "Combined" && scorebugGuide?.Slots.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         GuideTarget.Items.Clear();GuideTarget.Items.Add("Custom position");
         foreach(var slot in scorebugGuide?.Slots??[])GuideTarget.Items.Add(slot);
         GuideTarget.SelectedIndex=0;
@@ -89,7 +90,7 @@ public partial class MainWindow
         CloseUpGuide.IsChecked=false;ResetCompositionZoom();
         PlaceNewOutputFields();
         Changed();SyncComposition();
-        Notice.Text="Guide loaded. Select a field and choose its target, or use Match field names to guide. Existing crops and placements are retained. The guide is preview-only.";
+        Notice.Text="Guide loaded. Existing positions are unchanged. Rename a field to match a target or use Match field names to guide.";
     }
     private void ClearGuideClick(object sender,RoutedEventArgs e)
     {
@@ -143,21 +144,55 @@ public partial class MainWindow
     private void GuideTargetChanged(object sender,SelectionChangedEventArgs e)
     {
         if(!ready||compositionUpdating||locked||Selected is not {} field||GuideTarget.SelectedItem is not GuideSlot slot)return;
-        SetSlot(field,slot);Changed();SyncComposition();Notice.Text=$"Placed {field.Name} in {slot.Name}. Source crop unchanged.";
+        SetSlot(field,slot);
+        var name = Layout.CleanName(slot.Name);
+        if (SnapNames.IsChecked == true && System.Text.RegularExpressions.Regex.IsMatch(field.Name, @"^Field(?: [0-9]+)?$")
+            && !fields.Any(other => other != field && GuideKey(other.Name) == GuideKey(name)))
+        {
+            field.Name = name;
+            FieldName.Text = name;
+        }
+        Changed(); SyncFields();
+        Notice.Text=$"Placed {field.Name} in {slot.Name}. Source crop unchanged.";
     }
+
+    private static string GuideKey(string value) => new(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    private GuideSlot? MatchingSlot(string name)
+    {
+        if (scorebugGuide is null || outputSettings.Mode != "Combined") return null;
+        var key = GuideKey(name);
+        if (key.Length == 0) return null;
+        var matches = scorebugGuide.Slots.Where(s => GuideKey(s.Name) == key).ToArray();
+        if (matches.Length != 0) return matches.Length == 1 ? matches[0] : null;
+        // Prefer a dedicated clock target over the legacy Tipoff title's Period1.
+        string[] alternatives = key switch
+        {
+            "gameclock" => ["clock","period1"], "clock" => ["gameclock","period1"],
+            "hometimeouts" => ["hometo"], "awaytimeouts" => ["awayto"],
+            "quarter" => ["period"], _ => []
+        };
+        foreach (var alias in alternatives)
+        {
+            matches = scorebugGuide.Slots.Where(s => GuideKey(s.Name) == alias).ToArray();
+            if (matches.Length != 0) return matches.Length == 1 ? matches[0] : null;
+        }
+        return null;
+    }
+
     private void MatchGuideClick(object sender,RoutedEventArgs e)
     {
-        if(locked||scorebugGuide is null)return;
-        static string Key(string s)=>new(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
-        var aliases=new Dictionary<string,string> { ["gameclock"]="period1",["clock"]="period1",["hometimeouts"]="hometo",["awaytimeouts"]="awayto",["quarter"]="period" };
+        if(locked || scorebugGuide is null)return;
         int count=0;
-        foreach(var field in fields)
+        foreach(var group in fields.GroupBy(f => MatchingSlot(f.Name)))
         {
-            string key=Key(field.Name);if(aliases.TryGetValue(key,out var alias))key=alias;
-            var slot=scorebugGuide.Slots.FirstOrDefault(s=>Key(s.Name)==key);
-            if(slot is null)continue;SetSlot(field,slot);count++;
+            if (group.Key is not {} slot || group.Count() != 1) continue;
+            var field = group.Single();
+            if (fields.Any(other => other != field && other.OutputSlot == slot.Name)) continue;
+            SetSlot(field,slot);count++;
         }
-        Changed();SyncComposition();Notice.Text=$"Placed {count} matching fields. Other placements are unchanged. Check every target before starting outputs.";
+        if(count>0){Changed();SyncComposition();}
+        Notice.Text=$"Placed {count} matching fields. Other placements are unchanged. Check every target before starting outputs.";
     }
     private void PlaceOutputFieldClick(object sender,RoutedEventArgs e)
     {
@@ -192,13 +227,11 @@ public partial class MainWindow
     {
         if(Keyboard.IsKeyDown(Key.Space))return;
         if(locked)return;var point=CompositionPoint(e);
-        double hitX=CompositionUnits(FieldCornerGrabRadius)/outputSettings.Width,hitY=CompositionUnits(FieldCornerGrabRadius)/outputSettings.Height;
-        var field=Selected is {OutputRegion:{} active} selected && HitResizeCorner(active,point,hitX,hitY)>=0 ? selected :
-            fields.Reverse().FirstOrDefault(f=>f.OutputRegion is {} r && (HitResizeCorner(r,point,hitX,hitY)>=0 || ContainsPoint(r,point)));
+        var (field,handle)=HitField(point,onOutput:true);
         if(field?.OutputRegion is not {} region)return;
         FieldList.SelectedItem=field;compositionStart=point;compositionOriginal=region;
-        compositionResizeCorner=HitResizeCorner(region,point,hitX,hitY);
-        CompositionCanvas.Cursor=FieldDragCursor(compositionResizeCorner);
+        compositionHandle=handle;
+        CompositionCanvas.Cursor=FieldDragCursor(handle);
         compositionDragging=true;CompositionCanvas.Focus();CompositionCanvas.CaptureMouse();e.Handled=true;
     }
     private void CompositionMove(object sender,MouseEventArgs e)
@@ -208,20 +241,20 @@ public partial class MainWindow
         var p=CompositionPoint(e);
         if(!compositionDragging)
         {
-            double hitX=CompositionUnits(FieldCornerGrabRadius)/outputSettings.Width,hitY=CompositionUnits(FieldCornerGrabRadius)/outputSettings.Height;
-            var hovered=Selected is {OutputRegion:{} active} selected && HitResizeCorner(active,p,hitX,hitY)>=0 ? selected :
-                fields.Reverse().FirstOrDefault(f=>f.OutputRegion is {} r && (HitResizeCorner(r,p,hitX,hitY)>=0 || ContainsPoint(r,p)));
-            CompositionCanvas.Cursor=hovered?.OutputRegion is not {} region?Cursors.Arrow:FieldDragCursor(HitResizeCorner(region,p,hitX,hitY));
+            var (hovered,handle)=HitField(p,onOutput:true);
+            CompositionCanvas.Cursor=hovered is null ? Cursors.Arrow : FieldDragCursor(handle);
             return;
         }
         if(Selected is not {} field||compositionOriginal is not {} original)return;
-        MoveOutputField(field,original,p.X-compositionStart.X,p.Y-compositionStart.Y,compositionResizeCorner);
+        MoveOutputField(field,original,p.X-compositionStart.X,p.Y-compositionStart.Y,compositionHandle,
+            Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
         PopulateOutputInspector();RenderCompositionBoxes();PushPlan();
     }
-    private void MoveOutputField(ScoreField field,Crop original,double dx,double dy,int corner)
+    private void MoveOutputField(ScoreField field,Crop original,double dx,double dy,BoxHandle handle,bool proportional=false)
     {
         field.OutputSlot=null;
-        field.OutputRegion=ResizeOrMoveBox(original,dx,dy,corner,1.0/outputSettings.Width,1.0/outputSettings.Height);
+        field.OutputRegion=ResizeOrMoveBox(original,dx,dy,handle,Math.Max(.001,1.0/outputSettings.Width),Math.Max(.001,1.0/outputSettings.Height),
+            proportional ? new Size(outputSettings.Width,outputSettings.Height) : null);
     }
     private void CompositionUp(object sender,MouseButtonEventArgs e)
     {if(!compositionDragging)return;compositionDragging=false;CompositionCanvas.Cursor=Cursors.Arrow;CompositionCanvas.ReleaseMouseCapture();Changed();SyncComposition();}
@@ -234,7 +267,7 @@ public partial class MainWindow
         int step=Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?10:1;
         double dx=e.Key==Key.Left?-step:e.Key==Key.Right?step:0,dy=e.Key==Key.Up?-step:e.Key==Key.Down?step:0;
         if(dx==0&&dy==0)return;
-        MoveOutputField(field,r,dx/outputSettings.Width,dy/outputSettings.Height,-1);Changed();SyncComposition();e.Handled=true;
+        MoveOutputField(field,r,dx/outputSettings.Width,dy/outputSettings.Height,BoxHandle.Move);Changed();SyncComposition();e.Handled=true;
     }
     private void RenderCompositionBoxes()
     {

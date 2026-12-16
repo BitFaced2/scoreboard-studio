@@ -42,8 +42,8 @@ public sealed record Cleanup
         Isolation = Isolation == "White highlights" ? Isolation : "Bright colors",
         Threshold = Math.Clamp(Threshold, 0, 254), Softness = Math.Clamp(Softness, 1, 128),
         Brightness = Math.Clamp(double.IsFinite(Brightness) ? Brightness : 1, .25, 3),
-        Thickness = Math.Clamp(Thickness, -2, 3),
-        StrokeWeight = StrokeWeight is {} weight ? Math.Clamp(double.IsFinite(weight) ? weight : 0, -2, 3) : null,
+        Thickness = Math.Clamp(Thickness, -2, 3), // Keep the legacy fallback in the range older versions support.
+        StrokeWeight = StrokeWeight is {} weight ? Math.Clamp(double.IsFinite(weight) ? weight : 0, -2, 10) : null,
         EdgeSmoothing = EdgeSmoothing is {} smoothing ? Math.Clamp(double.IsFinite(smoothing) ? smoothing : 0, 0, 1) : null,
         GapClosing = Math.Clamp(double.IsFinite(GapClosing) ? GapClosing : 0, 0, 2),
         Color = Color is "Original" or "Custom" ? Color : "White",

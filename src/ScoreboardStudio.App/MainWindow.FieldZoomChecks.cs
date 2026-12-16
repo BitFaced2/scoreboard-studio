@@ -78,7 +78,7 @@ public partial class MainWindow
             var view = fieldView; var original = field.Region;
             await Pointer(new(.46, .46));
             CanvasDown(BoxCanvas, Button(MouseButton.Left, Mouse.MouseDownEvent));
-            Require(dragging && resizeCorner == -1, $"Zoomed crop interior could not be grabbed: dragging={dragging}, corner={resizeCorner}, point={NormalPoint(new MouseEventArgs(Mouse.PrimaryDevice, 0))}, region={field.Region}, viewport={FieldViewport.ActualWidth}x{FieldViewport.ActualHeight}, view={fieldView}, source={engine.Preview.Source is not null}.");
+            Require(dragging && cropHandle == BoxHandle.Move, $"Zoomed crop interior could not be grabbed: dragging={dragging}, handle={cropHandle}, point={NormalPoint(new MouseEventArgs(Mouse.PrimaryDevice, 0))}, region={field.Region}, viewport={FieldViewport.ActualWidth}x{FieldViewport.ActualHeight}, view={fieldView}, source={engine.Preview.Source is not null}.");
             await Pointer(new(.48, .47));
             CanvasMove(BoxCanvas, new MouseEventArgs(Mouse.PrimaryDevice, 0));
             CanvasUp(BoxCanvas, Button(MouseButton.Left, Mouse.MouseUpEvent));
@@ -88,12 +88,22 @@ public partial class MainWindow
             original = field.Region;
             await Pointer(new(original.X + original.Width, original.Y + original.Height));
             CanvasDown(BoxCanvas, Button(MouseButton.Left, Mouse.MouseDownEvent));
-            Require(dragging && resizeCorner == 2, "Zoomed bottom-right grip could not be grabbed.");
+            Require(dragging && cropHandle == BoxHandle.BottomRight, "Zoomed bottom-right grip could not be grabbed.");
             await Pointer(new(original.X + original.Width + .02, original.Y + original.Height + .02));
             CanvasMove(BoxCanvas, new MouseEventArgs(Mouse.PrimaryDevice, 0));
             CanvasUp(BoxCanvas, Button(MouseButton.Left, Mouse.MouseUpEvent));
             Require(field.Region.X == original.X && field.Region.Y == original.Y && Math.Abs(field.Region.Width - original.Width - .02) < .003 &&
                 fieldView == view, "Zoomed resize moved its opposite corner or changed zoom.");
+            original = field.Region;
+            await Pointer(new(original.X, original.Y + original.Height/2));
+            CanvasDown(BoxCanvas, Button(MouseButton.Left, Mouse.MouseDownEvent));
+            Require(dragging && cropHandle == BoxHandle.Left, "Zoomed left edge could not be grabbed.");
+            await Pointer(new(original.X + .02, original.Y + original.Height/2 + .03));
+            CanvasMove(BoxCanvas, new MouseEventArgs(Mouse.PrimaryDevice, 0));
+            CanvasUp(BoxCanvas, Button(MouseButton.Left, Mouse.MouseUpEvent));
+            Require(Math.Abs(field.Region.X - original.X - .02)<.003 && field.Region.Y==original.Y &&
+                field.Region.Height==original.Height && Math.Abs(field.Region.X+field.Region.Width-original.X-original.Width)<1e-9 &&
+                fieldView==view && field.OutputRegion==geometry[0].OutputRegion,"Zoomed edge drag changed another edge, view or output.");
             DrawClick(this, new()); await Pointer(new(.55, .55));
             CanvasDown(BoxCanvas, Button(MouseButton.Left, Mouse.MouseDownEvent));
             await Pointer(new(.59, .59)); CanvasMove(BoxCanvas, new MouseEventArgs(Mouse.PrimaryDevice, 0));

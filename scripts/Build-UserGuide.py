@@ -125,7 +125,7 @@ for i,(num,title) in enumerate(contents):
     x=48+(i%2)*270; y=213-(i//2)*23
     label(num,x,y,HexColor('#72BBFF'));para(title,x+29,y+10,225,9.5,white)
     c.linkRect('',f'p{int(num)}',(x,y-5,x+253,y+15),relative=0,thickness=0)
-para(f'INTERNAL USE  /  v{VERSION}  /  NOVEMBER 2026',48,73,516,8.5,HexColor('#AABDCF'))
+para(f'INTERNAL USE  /  v{VERSION}  /  DECEMBER 2026',48,73,516,8.5,HexColor('#AABDCF'))
 
 # 02 / first run and UI
 y=begin(2,'Launch & find your way','Connect your scoreboard, then work in Fields and Outputs.')
@@ -147,7 +147,7 @@ y=begin(3,'Connect & separate fields','Keep the camera fixed and frame the entir
 y=step(1,'Make the camera available over NDI','The dropdown lists <b>NDI feeds only</b>. Add a USB camera or capture card in vMix and enable NDI for its feed. Direct camera-device capture is not supported in this version.',y)
 y=step(2,'Select the source and connect','Expand <b>NDI source</b>, click <b>Refresh</b>, choose the NDI feed and click <b>Connect</b>. For a local file, use <b>Load image or video</b>; an empty NDI dropdown is normal and does not prevent playback.',y)
 y=step(3,'Correct the angle first','If the board is tilted or trapezoidal, open <b>Camera setup</b> and use <b>Keystone Correction</b> before placing boxes. See page 4. Field coordinates refer to the corrected image.',y)
-y=step(4,'Review the initial boxes','The first source in a fresh app session gets automatic boxes once. After that, they stay fixed. Click <b>+ Draw a field</b> and drag a rectangle to add one. Drag inside an existing box to move it, or any of its four round corner pins to resize.',y)
+y=step(4,'Review the initial boxes','The first source in a fresh app session gets automatic boxes once. After that, they stay fixed. Click <b>+ Draw a field</b> and drag a rectangle to add one. Drag inside to move or drag an edge or corner to resize. Hold <b>Shift</b> on a corner to keep proportions.',y)
 y=step(5,'Name and review each field','Use names such as Game Clock, Home Score and Period. Leave room for every possible digit, including a third score digit and a clock switching to tenths. Check <b>Include in NDI outputs</b> for the fields you want to send.',y)
 y=note('Initial detection and rescans','Edits, camera motion and looping never restart detection. Saved layouts skip initial detection. Applying or resetting straightening rescans once (page 4). For a manual rescan, use <b>Field detection > Find fields > Replace fields with suggestions</b>. <b>Undo detection</b> restores the previous list.',y)
 para('To delete a field, select it under <b>Your fields</b> and press <b>Delete</b> or click <b>Remove selected field</b>. Delete still edits text normally. Live lock protects fields. The Fields preview supports wheel zoom, Space + drag to pan, <b>Zoom to selected</b> and <b>Fit frame</b>; zoom never changes crop positions.',48,y,size=10,color=MUTED)
@@ -155,10 +155,10 @@ para('To delete a field, select it under <b>Your fields</b> and press <b>Delete<
 # 04 / perspective
 y=begin(4,'Straighten an angled camera','Four corner points turn the selected scoreboard plane into a rectangle.')
 y=picture(SHOT/'perspective-editor.png',48,y,516,230)-10
-y=para('The numbered handles are ordered around the board: top left, top right, bottom right, bottom left.',48,y,516,9,MUTED)-15
-y=step(1,'Fields > Camera setup > Keystone Correction','The picture freezes while you edit. Drag a numbered dot or its label directly; no preliminary click is needed. Select a corner and use arrow keys for one-pixel adjustments, or Shift plus arrows for ten pixels. Keep the corners in order.',y)
-y=step(2,'Apply and review the new fields','Choose dimensions matching the board\'s proportions. <b>Apply</b> re-detects field positions and count once. Matching fields keep their names, cleanup and output placement. <b>Field detection > Undo correction</b> restores the previous view and boxes. <b>Cancel</b> leaves them unchanged; <b>Reset correction</b> re-detects the original view.',y)
-note('Review before restarting outputs','Opening this editor stops NDI outputs. Wait for the rescan, check the boxes and start outputs explicitly. Enable stabilization again if needed (page 10). Playback and stabilization do not repeat detection. Correction cannot recover detail or fix lens distortion.',y)
+y=para('The white ring marks the selected corner.',48,y,516,9,MUTED)-15
+y=step(1,'Fields > Camera setup > Keystone Correction','Drag the dots to the board corners on the frozen frame. Arrow keys move a dot one pixel, Shift plus arrows move it ten. Solid green outlines mark fields to keep. Dashed red outlines mark excluded fields.',y)
+y=step(2,'Preview and keep your fields','Enter dimensions or try <b>Match board size</b>. Click <b>Preview</b> to check the board and crops. <b>Apply</b> maps existing fields to the corrected view. <b>Reset correction</b> maps them back to the camera. Uncheck <b>Keep existing fields</b> to scan again. <b>Undo correction</b> restores the prior view and boxes.',y)
+note('Review before restarting outputs','Opening the editor stops NDI outputs. Partially visible crops are clipped. Check the field boxes, enable stabilization again if needed (page 10) and restart outputs. A fresh scan can miss fields.',y)
 
 # 05 / cleanup
 y=begin(5,'Clean up the digits','Select a field and open the Before / After tab.')
@@ -169,7 +169,7 @@ y=row('Isolation mode','Use <b>Bright colors</b> for saturated red or amber LEDs
 y=row('Background cutoff','Raise it until the panel disappears. If digit segments fade, lower it. Adjust each field separately.',y)
 y=row('Cutoff softness','Controls how gradually pixels become opaque above the cutoff. Too much can make weak digits faint.',y)
 y=row('Brightness & color','<b>Choose digit color</b> opens the wheel and presets. <b>Use color</b> applies the shade at 1x brightness in both output modes. <b>Digit appearance</b> is the single color control. Raising brightness can wash out colors.',y)
-y=row('Digit shape','Try Digit weight +0.5 to +1 px and Edge smoothing 25-50%. Close small gaps repairs tiny breaks; start at zero. Excessive weight or gap closing can fill openings. Check decimal points after speckle removal.',y)
+y=row('Digit shape','Digit weight ranges from -2 to +10 px. Try +0.5 to +1 px and 25-50% Edge smoothing. Use Close small gaps for tiny breaks. Check that openings and decimal points stay clear as weight increases.',y)
 y=para('<b>Preview background</b> offers Checkerboard, Dark, Light, and a Custom color wheel. It changes previews only; NDI stays transparent. <b>Apply cleanup to all fields</b> and <b>Reset cleanup</b> stay at the bottom of the right panel. Apply copies the selected field\'s cleanup settings to every field.',48,y-14,516,10)
 
 # 06 / vmix
@@ -226,7 +226,7 @@ for title,body in [
 y-=16
 y=heading('Project & further help',y)
 y=para('<link href="https://github.com/BitFaced2/scoreboard-studio/releases" color="#005BAB">GitHub releases and downloads</link><br/>This guide covers v'+VERSION+'. Local builds may be newer than the published download. Bring your own media, guide artwork and saved setup to the studio.',48,y,size=9.5)-10
-para(f'Prepared for Total Media Sports · November 2026<br/>Screenshots show the branded v{VERSION} preview. Recorded-camera checks use your supplied capture. No OCR, cloud account or model download is required.',48,y,size=8.5,color=MUTED)
+para(f'Prepared for Total Media Sports · December 2026<br/>Screenshots show the branded v{VERSION} preview. Recorded-camera checks use your supplied capture. No OCR, cloud account or model download is required.',48,y,size=8.5,color=MUTED)
 
 y=begin(10,'Stabilization & reliability','Correct small camera disturbances while keeping your field boxes fixed.')
 y=step(1,'Set up, then stabilize','Frame the board, straighten it if needed and place your fields. Click <b>Stabilize camera</b>. The app captures a reference from the current view and corrects small shifts, rotation and zoom before cropping. Review alignment, then start outputs.',y)
@@ -247,11 +247,11 @@ y=step(4,'Review your restored setup','The app reopens your saved setup with out
 note('Getting the updater for the first time','Versions before 0.5.0 need one final manual GitHub ZIP download. Extract it and open the new executable; no uninstall is needed. Later updates use this window. Failed downloads leave the app unchanged, and ordinary installation write failures restore the previous files. Use <b>GitHub downloads</b> in the update window for a manual fallback.',y)
 
 y=begin(12,'One input, editable fields','Edit the live fields in Scoreboard Studio while keeping your GT artwork in vMix.')
-y=picture(SHOT/'combined-editor.png',48,y,516,190)-10
-y=step(1,'Load your scorebug guide','In Outputs, select <b>Single Input</b>. Click <b>Load scorebug guide</b> in the <b>Output preview</b> toolbar. GTZIP targets and the canvas size are read from the file. PNG/JPEG/BMP guides are also supported. Loading a guide keeps the full canvas visible. Close-up enlarges the guide without moving crops or output fields. The <b>Whole canvas</b> overview shows every field. <b>Find a field</b>, canvas scrollbars and <b>Go to guide</b> navigate at the current zoom. The guide is never transmitted.',y)
-y=step(2,'Place and adjust the fields','New fields use <b>Stretch to box</b>; saved choices stay unchanged. Select a field, then drag to move or use any round corner pin to resize. Choose a guide target or <b>Match field names to guide</b> for alignment. Crop and output sliders update live, independently. Arrow keys adjust by 0.1% or 1 pixel.',y)
-y=step(3,'Zoom and review','The <b>scroll wheel</b> zooms around the pointer; Space + drag pans. <b>Zoom to selected</b> enlarges tiny fields; <b>Fit canvas</b> resets the view. <b>Guide opacity</b> dims artwork behind digits. These controls affect only the editor. Only enabled, placed fields are sent. <b>Unplace</b> hides a field; <b>Place selected field</b> restores it. <b>Bring to front</b> changes overlap order. Save, then add the combined input in vMix (page 6).',y)
-note('Tipoff title and saved setups','Clear the live-value text in a copy of your GT title before layering the NDI fields over it. GT titles are supplied separately and are not included in the app download. Keep the guide and footage with the saved setup when moving computers. New saves require version 0.6.0 or newer; old setups load in legacy mode.',y)
+y=picture(SHOT/'combined-editor.png',48,y,516,156)-10
+y=step(1,'Load your scorebug guide','In Outputs, choose <b>Single Input</b> and <b>Load scorebug guide</b>. GTZIP files supply targets and canvas size. PNG, JPEG and BMP guides also work. <b>Close-up</b> enlarges the guide. Use <b>Whole canvas</b>, <b>Find a field</b> or <b>Go to guide</b> to navigate at the current zoom. The guide stays in the editor.',y)
+y=step(2,'Place and adjust the fields','New fields use <b>Stretch to box</b>. Drag inside to move or drag an edge or corner to resize. Hold <b>Shift</b> on a corner to keep proportions. With <b>Snap names to guide</b>, enter Home Score and press Enter to place it on HomeScore. Picking a target names a default field. Crop and output sliders work independently.',y)
+y=step(3,'Zoom and review','Scroll to zoom around the pointer. Space + drag pans. <b>Zoom to selected</b> enlarges tiny fields. <b>Fit canvas</b> resets the view. Only enabled, placed fields are sent. <b>Unplace</b> hides a field and <b>Place selected field</b> restores it. <b>Bring to front</b> changes overlap order. Save, then add the combined input in vMix (page 6).',y)
+note('Tipoff title and saved setups','Clear the live values in a copy of your GT title before layering NDI fields over it. GT titles are supplied separately. Keep the guide and footage with your setup. New saves require version 0.6.0 or newer. Old setups load in legacy mode.',y)
 
 assert len(pages)==12
 c.save()

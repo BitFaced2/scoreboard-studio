@@ -23,7 +23,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private NdiDiscovery? discovery;
     private bool ready, updating, dirty, locked, output, drawing, dragging;
-    private int resizeCorner = -1;
+    private BoxHandle cropHandle;
     private string kind = "None", setupName = "Untitled setup";
     private string? savePath;
     private string? stillPath;
@@ -59,7 +59,7 @@ public partial class MainWindow : Window
         WorkspaceTabs.SizeChanged+=(_,_)=>
         {
             CompositionViewbox.MaxHeight=Math.Clamp(WorkspaceTabs.ActualHeight-360,150,420);
-            FieldToolsScroll.MaxHeight=Math.Clamp(WorkspaceTabs.ActualHeight*.25,110,220);
+            UpdateFieldToolsHeight();
         };
         SizeChanged+=(_,_)=>
         {
@@ -315,7 +315,18 @@ public partial class MainWindow : Window
         if (fields.Any(f => f.Id != field.Id && string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))) { FieldName.Text = field.Name; Notice.Text = "Each field needs a unique name."; return; }
         FieldName.Text = name;
         if (field.Name == name) return;
-        field.Name = name; SyncFields(); Changed();
+        field.Name = name;
+        if (SnapNames.IsChecked == true && MatchingSlot(name) is {} slot)
+        {
+            if (fields.Any(other => other != field && other.OutputSlot == slot.Name))
+                Notice.Text = $"{slot.Name} is already assigned. Position unchanged.";
+            else
+            {
+                SetSlot(field, slot);
+                Notice.Text = $"Placed {name} in {slot.Name}. Source crop unchanged.";
+            }
+        }
+        SyncFields(); Changed();
     }
     private void NameKeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) { RenameField(sender, e); Keyboard.ClearFocus(); } }
     private void ApplyAllClick(object sender, RoutedEventArgs e)
@@ -330,7 +341,8 @@ public partial class MainWindow : Window
     { ComparisonPanels.Columns=e.NewSize.Width<520?1:2; }
     private async void DetectClick(object sender, RoutedEventArgs e)
     {
-        if (locked || engine.Preview.Source is not { } frame || !engine.Preview.Healthy) { Notice.Text = "A healthy source is needed to detect fields."; return; }
+        var preview = engine.Preview;
+        if (locked || preview.RawSource is not { } frame || !preview.Healthy) { Notice.Text = "A healthy source is needed to detect fields."; return; }
         int sourceGeneration = generation;
         CancelDetection();
         int revision = detectionRevision;
@@ -339,9 +351,10 @@ public partial class MainWindow : Window
         {
             int cutoff = (int)DetectionThreshold.Value;
             string isolation = DetectionIsolation.SelectedIndex == 1 ? "White highlights" : "Bright colors";
-            var detected = await Task.Run(() => FieldDetector.Detect(frame, cutoff, isolation));
+            var correction = perspective with { };
+            var detected = await Task.Run(() => DetectCorrectedFields(frame, correction, isolation, cutoff));
             if (sourceGeneration != generation || revision != detectionRevision || locked || drawing || EditingPerspective) return;
-            suggestions = detected;
+            suggestions = detected.Regions;
             AcceptDetection.Visibility = suggestions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             DetectionHint.Text = suggestions.Count > 0 ? $"{suggestions.Count} suggested fields in amber. Review before replacing your boxes; then name each field." : "No fields found. Adjust background cutoff or draw fields manually.";
             RenderBoxes();
@@ -433,19 +446,18 @@ public partial class MainWindow : Window
             }
             if(hitCorner is int direct)cornerDragging=direct;
             else if (nearest > Math.Pow(CanvasUnits(24), 2)) { cornerDragging = -1; return; }
-            selectedCorner=cornerDragging;BoxCanvas.Focus();
+            cornerStart = corners[cornerDragging];
+            selectedCorner=cornerDragging;BoxCanvas.Focus(); RenderBoxes();
             dragging = true; BoxCanvas.CaptureMouse(); e.Handled = true; return;
         }
         if (!drawing)
         {
-            double hitX=CanvasUnits(FieldCornerGrabRadius)/VideoSurface.Width, hitY=CanvasUnits(FieldCornerGrabRadius)/VideoSurface.Height;
-            var field = Selected is {} active && HitResizeCorner(active.Region,dragStart,hitX,hitY)>=0 ? active :
-                fields.Reverse().FirstOrDefault(f => HitResizeCorner(f.Region,dragStart,hitX,hitY)>=0 || ContainsPoint(f.Region,dragStart));
+            var (field,handle)=HitField(dragStart,onOutput:false);
             if (field is null) return;
             BoxCanvas.Focus();
             FieldList.SelectedItem = field; dragOriginal = field.Region;
-            resizeCorner = HitResizeCorner(field.Region,dragStart,hitX,hitY);
-            BoxCanvas.Cursor=FieldDragCursor(resizeCorner);
+            cropHandle=handle;
+            BoxCanvas.Cursor=FieldDragCursor(handle);
         }
         dragging = true; BoxCanvas.CaptureMouse(); e.Handled = true;
     }
@@ -456,21 +468,22 @@ public partial class MainWindow : Window
         if (!dragging)
         {
             if(drawing || EditingPerspective)return;
-            double hitX=CanvasUnits(FieldCornerGrabRadius)/VideoSurface.Width,hitY=CanvasUnits(FieldCornerGrabRadius)/VideoSurface.Height;
-            var hovered=Selected is {} active && HitResizeCorner(active.Region,p,hitX,hitY)>=0 ? active :
-                fields.Reverse().FirstOrDefault(f=>HitResizeCorner(f.Region,p,hitX,hitY)>=0 || ContainsPoint(f.Region,p));
-            BoxCanvas.Cursor=hovered is null?Cursors.Arrow:FieldDragCursor(HitResizeCorner(hovered.Region,p,hitX,hitY));
+            var (hovered,handle)=HitField(p,onOutput:false);
+            BoxCanvas.Cursor=hovered is null ? Cursors.Arrow : FieldDragCursor(handle);
             return;
         }
         if (EditingPerspective && cornerDragging >= 0)
         {
-            MoveCorner(cornerDragging,new(p.X,p.Y));return;
+            var pointer = e.GetPosition(BoxCanvas);
+            MoveCorner(cornerDragging,new(Math.Clamp(cornerStart.X + pointer.X / VideoSurface.Width - dragStart.X, 0, 1),
+                Math.Clamp(cornerStart.Y + pointer.Y / VideoSurface.Height - dragStart.Y, 0, 1)));return;
         }
         if (drawing) draft = new(Math.Min(p.X, dragStart.X), Math.Min(p.Y, dragStart.Y), Math.Abs(p.X - dragStart.X), Math.Abs(p.Y - dragStart.Y));
         else if (Selected is { } f && dragOriginal is { } r)
         {
             double dx = p.X - dragStart.X, dy = p.Y - dragStart.Y;
-            f.Region = ResizeOrMoveBox(r,dx,dy,resizeCorner,.005,.005);
+            f.Region = ResizeOrMoveBox(r,dx,dy,cropHandle,.005,.005,
+                Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? new Size(VideoSurface.Width,VideoSurface.Height) : null);
             PopulateCrop(); PushPlan();
         }
         RenderBoxes();

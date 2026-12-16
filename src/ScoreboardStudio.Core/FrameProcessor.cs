@@ -68,12 +68,16 @@ public static class FrameProcessor
             {
                 int radius = (int)Math.Ceiling(Math.Max(0, weight)) + (int)Math.Ceiling(s.GapClosing) + (smoothing > 0 ? 1 : 0);
                 byte strongest = sourceAlpha[y * w + x];
-                for (int dy = -radius; dy <= radius; dy++) for (int dx = -radius; dx <= radius; dx++)
+                for (int dy = -radius; dy <= radius && strongest < 255; dy++) for (int dx = -radius; dx <= radius; dx++)
                 {
                     int nx = x + dx, ny = y + dy;
                     if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
                     if (sourceAlpha[ny * w + nx] > strongest)
-                    { strongest = sourceAlpha[ny * w + nx]; source = (ny * w + nx) * 4; }
+                    {
+                        strongest = sourceAlpha[ny * w + nx];
+                        source = (ny * w + nx) * 4;
+                        if (strongest == 255) break;
+                    }
                 }
             }
             for (int c = 0; c < 3; c++)
@@ -107,8 +111,29 @@ public static class FrameProcessor
             double coverage = Math.Clamp(radius + 1 - Math.Sqrt(x * x + y * y), 0, 1);
             if (coverage > 0 && (x != 0 || y != 0)) kernel.Add((x, y, coverage));
         }
-        var result = new byte[alpha.Length];
-        bool grow = weight > 0;
+        var result = (byte[])alpha.Clone();
+        if (weight > 0)
+        {
+            // Spread the circular mask from stroke edges instead of searching a
+            // full disk at every background pixel. An interior pixel cannot win
+            // at another location: a neighbor at least as opaque is closer.
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            {
+                int i = y * w + x;
+                byte a = alpha[i];
+                if (a == 0 || ((x == 0 || alpha[i-1] >= a) && (x == w-1 || alpha[i+1] >= a) &&
+                               (y == 0 || alpha[i-w] >= a) && (y == h-1 || alpha[i+w] >= a))) continue;
+                foreach (var tap in kernel)
+                {
+                    int nx = x + tap.X, ny = y + tap.Y;
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    int target = ny * w + nx;
+                    if (result[target] < a)
+                        result[target] = Math.Max(result[target], (byte)Math.Round(a * tap.Coverage));
+                }
+            }
+            return result;
+        }
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
         {
             double value = alpha[y * w + x];
@@ -116,8 +141,7 @@ public static class FrameProcessor
             {
                 int nx = x + tap.X, ny = y + tap.Y;
                 byte sample = nx >= 0 && nx < w && ny >= 0 && ny < h ? alpha[ny * w + nx] : (byte)0;
-                value = grow ? Math.Max(value, sample * tap.Coverage) :
-                    Math.Min(value, 255 - (255 - sample) * tap.Coverage);
+                value = Math.Min(value, 255 - (255 - sample) * tap.Coverage);
             }
             result[y * w + x] = (byte)Math.Round(value);
         }

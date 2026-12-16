@@ -67,11 +67,11 @@ public partial class MainWindow
                 Require(compositionView==view && CompositionZoom.Value==zoom && Math.Abs(CompositionUnits(1)-units)<.000001,
                     "Editing a field changed the preview framing or displayed magnification.");
             }
-            foreach(int corner in new[]{-1,0,1,2,3})
+            foreach(var handle in Enum.GetValues<BoxHandle>())
             {
                 // Exercise movement/resize plus the same completion path as mouse release.
                 compositionDragging=true;
-                MoveOutputField(field,field.OutputRegion!,corner==-1?.15:.002,-.002,corner);
+                MoveOutputField(field,field.OutputRegion!,handle==BoxHandle.Move ? .15 : .002,-.002,handle,proportional:preset==2);
                 PopulateOutputInspector();RenderCompositionBoxes();FixedView();
                 var wheel=new MouseWheelEventArgs(Mouse.PrimaryDevice,0,120){RoutedEvent=Mouse.PreviewMouseWheelEvent};
                 CompositionCanvas.RaiseEvent(wheel);FixedView();
@@ -226,8 +226,9 @@ public partial class MainWindow
         var middle=CompositionPoint(new Point(CompositionSurface.Width/2,CompositionSurface.Height/2));
         Require(Math.Abs(middle.X-.5)<.001&&Math.Abs(middle.Y-.5)<.001,"Zoomed mouse coordinates are wrong.");
         double grabX=CompositionUnits(FieldCornerGrabRadius)/outputSettings.Width,grabY=CompositionUnits(FieldCornerGrabRadius)/outputSettings.Height;
-        Require(HitResizeCorner(field.OutputRegion,new(.51+grabX*.5,.51+grabY*.5),grabX,grabY)==2,"Zoomed corner could not be grabbed.");
-        MoveOutputField(field,field.OutputRegion,1.0/outputSettings.Width,0,2);
+        Require(HitBox(field.OutputRegion,new(.51+grabX*.5,.51+grabY*.5),grabX,grabY)==BoxHandle.BottomRight,"Zoomed corner could not be grabbed.");
+        Require(HitField(new(.5,.49),onOutput:true)==(field,BoxHandle.Top),"Zoomed output edge could not be grabbed.");
+        MoveOutputField(field,field.OutputRegion,1.0/outputSettings.Width,0,BoxHandle.BottomRight);
         Require(Math.Abs(field.OutputRegion.Width-.02-1.0/outputSettings.Width)<1e-9&&field.Region==crop,"Zoomed resize changed crop or used screen units as output units.");
         foreach(var center in new[]{new Point(-3,-3),new Point(4,4)})
         {

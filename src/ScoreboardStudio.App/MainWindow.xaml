@@ -306,19 +306,25 @@
                 <RowDefinition Height="Auto" />
               </Grid.RowDefinitions>
               <StackPanel x:Name="DetectionControls">
+                <StackPanel x:Name="FieldIntro">
                 <TextBlock Text="Separate your scoreboard" FontSize="23" FontWeight="SemiBold" TextWrapping="Wrap" />
-                <TextBlock Text="Select a box to move it. Drag any corner to resize." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,14" />
+                <TextBlock Text="Drag inside to move, or drag an edge or corner to resize. Hold Shift on a corner to keep proportions." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,14" />
+                </StackPanel>
                 <ScrollViewer x:Name="FieldToolsScroll" MaxHeight="245" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <UniformGrid x:Name="FieldToolGroups" Columns="2" Margin="0,0,4,0">
                   <Expander x:Name="CameraSection" Margin="0,0,6,0" Header="Camera setup" IsExpanded="True" Style="{StaticResource InspectorSection}"><StackPanel>
-                    <WrapPanel>
-                      <Button x:Name="PerspectiveButton" Content="Keystone Correction" Click="PerspectiveClick" Margin="0,0,7,8"/>
+                    <WrapPanel x:Name="CameraActions">
+                      <Button Content="Keystone Correction" Click="PerspectiveClick" Margin="0,0,7,8"/>
                       <Button x:Name="StabilizeButton" Content="Stabilize camera" Click="StabilizeClick" Margin="0,0,7,8"/>
                       <Button x:Name="ReferenceButton" Content="Set reference" Click="SetReferenceClick" IsEnabled="False" Margin="0,0,7,8"/>
                     </WrapPanel>
                 <StackPanel x:Name="PerspectiveControls" Visibility="Collapsed" Margin="0,12,0,0">
-                  <TextBlock Text="Drag a dot or its label directly. The picture is frozen while editing. Arrow keys fine-tune the selected corner; Shift moves 10 pixels." TextWrapping="Wrap" Foreground="#E7BE73" Margin="0,0,0,8"/>
-                  <WrapPanel><TextBlock Text="Corrected size" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="PerspectiveWidth" Width="58" Text="1280"/><TextBlock Text=" × " VerticalAlignment="Center"/><TextBox x:Name="PerspectiveHeight" Width="58" Text="720" Margin="0,0,10,0"/><Button Content="Apply" Style="{StaticResource Primary}" Click="ApplyPerspectiveClick"/><Button Content="Cancel" Click="CancelPerspectiveClick"/><Button Content="Reset correction" Click="ResetPerspectiveClick"/></WrapPanel>
+                  <TextBlock Text="Drag corners on the frozen frame. Arrow keys move a corner 1 pixel, Shift + arrow moves it 10." TextWrapping="Wrap" Foreground="#E7BE73" Margin="0,0,0,8"/>
+                  <WrapPanel><TextBlock Text="Corrected size" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="PerspectiveWidth" Width="58" Text="1280"/><TextBlock Text=" × " VerticalAlignment="Center"/><TextBox x:Name="PerspectiveHeight" Width="58" Text="720" Margin="0,0,10,0"/><Button Margin="0,2,6,2" Content="Match board size" Click="MatchBoardSizeClick" ToolTip="Estimate the corrected dimensions from the four edges."/>
+                  <Button Margin="0,2,6,2" Content="Preview" Click="PreviewPerspectiveClick"/>
+                  <Button Margin="0,2,6,2" Content="Apply" Style="{StaticResource Primary}" Click="ApplyPerspectiveClick"/><Button Margin="0,2,6,2" Content="Cancel" Click="CancelPerspectiveClick"/><Button Margin="0,2,6,2" Content="Reset correction" Click="ResetPerspectiveClick"/></WrapPanel>
+                  <CheckBox x:Name="KeepPerspectiveFields" Content="Keep existing fields inside the board" ToolTip="Map existing crops to the new view. Uncheck to find fields again."
+                            Checked="KeepPerspectiveFieldsChanged" Unchecked="KeepPerspectiveFieldsChanged"/>
                 </StackPanel>
                   </StackPanel></Expander>
                   <Expander x:Name="DetectionSection" Margin="6,0,0,0" Header="Field detection" IsExpanded="True" Style="{StaticResource InspectorSection}"><StackPanel>
@@ -346,7 +352,7 @@
                   <Slider x:Name="FieldZoom" Minimum="1" Maximum="32" Value="1" SmallChange="0.25" LargeChange="1" Width="110" VerticalAlignment="Center" Margin="0,0,8,6" ValueChanged="FieldZoomChanged" AutomationProperties.Name="Fields preview zoom"/>
                   <TextBlock x:Name="FieldZoomLabel" Text="1&#xD7;" Width="48" VerticalAlignment="Center" Margin="0,0,8,6"/>
                   <Button Content="Fit frame" Click="FitFieldsClick" Margin="0,0,8,6"/>
-                  <Button Content="Zoom to selected" Click="ZoomSelectedFieldClick" Margin="0,0,8,6"/>
+                  <Button x:Name="ZoomSelectedFieldButton" Content="Zoom to selected" Click="ZoomSelectedFieldClick" Margin="0,0,8,6"/>
                   <TextBlock Text="Scroll wheel to zoom; Space + drag to pan" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,6"/>
                 </WrapPanel>
                 <Border x:Name="SourcePreviewBorder" Grid.Row="1" Background="#080B10" CornerRadius="6" ClipToBounds="True"
@@ -428,7 +434,7 @@
                     <TextBlock x:Name="CompositionZoomLabel" Text="1&#xD7;" Width="48" VerticalAlignment="Center" Margin="0,0,8,6"/>
                     <Button Content="Fit canvas" Click="FitCompositionClick" Margin="0,0,8,6"/>
                     <Button Content="Zoom to selected" Click="ZoomSelectedClick" Margin="0,0,8,6"/>
-                    <TextBlock Text="Scroll wheel to zoom; Space + drag to pan" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,6" FontSize="11"/>
+                    <TextBlock Text="Wheel to zoom · Space + drag to pan · Drag edges to resize · Shift + corner drag keeps proportions" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,6" FontSize="11"/>
                   </WrapPanel>
                   <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -547,6 +553,8 @@
             <StackPanel>
             <TextBlock Text="Name" Margin="0,0,0,6" />
             <TextBox x:Name="FieldName" MaxLength="60" LostFocus="RenameField" KeyDown="NameKeyDown" />
+            <CheckBox x:Name="SnapNames" Content="Snap names to guide" IsChecked="True" Visibility="Collapsed"
+                      ToolTip="Rename a field to place it on a matching target. Picking a target names a default Field number."/>
             <CheckBox x:Name="FieldEnabled" Content="Include in NDI outputs" Click="CleanupChanged" />
             </StackPanel>
             </Expander>
@@ -619,7 +627,7 @@
                 <TextBlock Text="Add a little weight for fuller digits. These controls work with Remove background enabled." Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
                 <StackPanel x:Name="DigitShapeControls" IsEnabled="{Binding IsChecked, ElementName=RemoveBackground}">
                   <DockPanel><TextBlock Text="Digit weight"/><TextBlock x:Name="ThicknessValue" HorizontalAlignment="Right" Foreground="{StaticResource Muted}"/></DockPanel>
-                  <Slider x:Name="Thickness" Minimum="-2" Maximum="3" Value="0" TickFrequency="0.25" SmallChange="0.25" LargeChange="0.5" IsSnapToTickEnabled="True" ValueChanged="SliderChanged" AutomationProperties.Name="Digit weight" ToolTip="Make strokes fuller or thinner with rounded edges, in quarter-pixel steps. Does not resize the field."/>
+                  <Slider x:Name="Thickness" Minimum="-2" Maximum="10" Value="0" TickFrequency="0.25" SmallChange="0.25" LargeChange="0.5" IsSnapToTickEnabled="True" ValueChanged="SliderChanged" AutomationProperties.Name="Digit weight" ToolTip="Adjust strokes in quarter-pixel steps without resizing the field. High weights can close gaps or join digits."/>
                   <DockPanel><TextBlock Text="Close small gaps"/><TextBlock x:Name="GapClosingValue" HorizontalAlignment="Right" Foreground="{StaticResource Muted}"/></DockPanel>
                   <Slider x:Name="GapClosing" Minimum="0" Maximum="2" Value="0" TickFrequency="0.25" SmallChange="0.25" LargeChange="0.5" IsSnapToTickEnabled="True" ValueChanged="SliderChanged" AutomationProperties.Name="Close small gaps" ToolTip="Connect small breaks in LED strokes. Start low; too much can join nearby digits or fill their openings."/>
                   <DockPanel><TextBlock Text="Edge smoothing"/><TextBlock x:Name="EdgeSmoothingValue" HorizontalAlignment="Right" Foreground="{StaticResource Muted}"/></DockPanel>

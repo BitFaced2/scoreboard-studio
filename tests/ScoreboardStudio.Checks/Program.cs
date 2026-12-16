@@ -42,6 +42,26 @@ Check("White-highlight isolation rejects red glow and blue board without changin
     Require(clean.Pixels[3]==0 && clean.Pixels[7]==0 && clean.Pixels[11]==255, "Glow/board survived or digit disappeared.");
     Require(frame.Pixels[0]==0 && frame.Pixels[1]==20 && frame.Pixels[2]==255,"Cleanup modified its source.");
 });
+Check("Keystone reprojects and clips crops in camera space", () =>
+{
+    var camera = new PerspectiveSettings();
+    var board = new PerspectiveSettings { Enabled=true, TopLeft=new(.25,.25), TopRight=new(.75,.25),
+        BottomRight=new(.75,.75), BottomLeft=new(.25,.75) };
+    var crop = new Crop(.375,.375,.25,.25);
+    var mapped = PerspectiveTransform.MapCrop(crop, camera, board)!;
+    Require(mapped==new Crop(.25,.25,.5,.5) && PerspectiveTransform.MapCrop(mapped, board, camera)==crop,"Wrong crop mapping.");
+    Require(PerspectiveTransform.MapCrop(crop, board, board with { Width=500 })==crop,"Size changed crop.");
+    Require(PerspectiveTransform.MapCrop(new(.125,.125,.25,.25), camera, board)==new Crop(0,0,.25,.25),"Partial crop lost.");
+    Require(PerspectiveTransform.MapCrop(new(0,0,.1,.1), camera, board)==null,"Outside crop was pinned to edge.");
+    Require(PerspectiveTransform.MapCrop(new(.01,.375,.25,.25),camera,board)==null,"Adjacent crop left a sliver.");
+    Require(PerspectiveTransform.MapCrop(new(0,0,1,1),camera,board with {
+        TopLeft=new(.375,.375),TopRight=new(.625,.375),BottomRight=new(.625,.625),BottomLeft=new(.375,.625)
+    })==new Crop(0,0,1,1),"Zooming into a large field lost it.");
+    var skew = board with { TopLeft=new(.4,.1), BottomRight=new(.9,.95) };
+    var full = PerspectiveTransform.MapCrop(new(0,0,1,1),camera,skew)!;
+    Require(full.Width>.9999 && full.Height>.9999,"Projective clipping failed.");
+});
+
 Check("Perspective identity and disabled correction preserve the image", () =>
 {
     var frame=Solid(64,64,120,80,40);
@@ -55,6 +75,10 @@ Check("Projective correction maps known trapezoid corners and interior accuratel
     for(int y=0;y<128;y++) for(int x=0;x<128;x++) { int i=(y*128+x)*4; frame.Pixels[i+2]=(byte)(x*2); frame.Pixels[i+1]=(byte)(y*2); }
     NormalPoint Project(double u,double v) => new((.7*u+.05*v+.1)/(.2*u+.1*v+1),(.05*u+.75*v+.1)/(.2*u+.1*v+1));
     var settings=new PerspectiveSettings { Enabled=true,Width=65,Height=65,TopLeft=Project(0,0),TopRight=Project(1,0),BottomRight=Project(1,1),BottomLeft=Project(0,1) };
+    var outline = PerspectiveTransform.CameraCorners(new(.25,.125,.5,.375),settings);
+    var expectedCorners = new[] { Project(.25,.125), Project(.75,.125), Project(.75,.5), Project(.25,.5) };
+    Require(outline.Length==4 && outline.Zip(expectedCorners).All(p=>
+        Math.Abs(p.First.X-p.Second.X)<1e-9 && Math.Abs(p.First.Y-p.Second.Y)<1e-9), "Incorrect field outline on the camera frame.");
     var corrected=PerspectiveTransform.Apply(frame,settings);
     foreach(var (x,y) in new[] {(0,0),(64,0),(64,64),(0,64),(32,32),(16,48)})
     {
@@ -124,6 +148,48 @@ Check("Fractional digit weight and smoothing give gradual independent adjustment
     Require(At(plain with {StrokeWeight=1},7,4) is >0 and <255,"Refined weight still has hard square corners.");
     Require(At(plain with {StrokeWeight=1},7,10)==255,"Rounding weakened a straight stroke.");
 });
+Check("Digit weight grows through +10 in quarter pixels with rounded original-color edges", () =>
+{
+    var f=Solid(25,25,0,0,0);
+    f.Pixels[(12*25+12)*4+2]=255;
+    for(double weight=3;weight<=10;weight+=.25)
+    {
+        var result=FrameProcessor.Process(f,whole,plain with {StrokeWeight=weight,Color="Original"});
+        Require(result.Width==26 && result.Height==25,"Digit weight changed the field dimensions.");
+        for(int y=0;y<25;y++) for(int x=0;x<26;x++)
+        {
+            double distance=Math.Sqrt((x-12)*(x-12)+(y-12)*(y-12));
+            int expected=(int)Math.Round(255*Math.Clamp(weight+1-distance,0,1));
+            int p=(y*result.Width+x)*4;
+            Require(result.Pixels[p+3]==expected && (expected==0 || result.Pixels[p+2]==255),
+                $"Wrong alpha or color at ({x},{y}) for weight {weight}.");
+        }
+    }
+});
+Check("Optimized digit growth matches a full circular search on soft strokes and crop edges", () =>
+{
+    const int w=24,h=17;
+    var f=Solid(w,h,255,255,255,0);
+    var random=new Random(42);
+    for(int y=0;y<h;y++) for(int x=0;x<w;x++)
+        if(x<5 || (x>=12 && x<=16 && y>=4 && y<=12))
+            f.Pixels[(y*w+x)*4+3]=x<4 ? (byte)180 : (byte)random.Next(256);
+    foreach(double weight in new[]{.25,.75,1,2.5,3,3.25,6,9.75,10})
+    {
+        var grown=FrameProcessor.Process(f,whole,plain with {StrokeWeight=weight});
+        for(int y=0;y<h;y++) for(int x=0;x<w;x++)
+        {
+            double expected=0;
+            for(int sy=0;sy<h;sy++) for(int sx=0;sx<w;sx++)
+            {
+                double distance=Math.Sqrt((x-sx)*(x-sx)+(y-sy)*(y-sy));
+                double coverage=Math.Clamp(weight+1-distance,0,1);
+                expected=Math.Max(expected,f.Pixels[(sy*w+sx)*4+3]*coverage);
+            }
+            Require(grown.Pixels[(y*w+x)*4+3]==Math.Round(expected),$"Weight {weight} differs at ({x},{y}).");
+        }
+    }
+});
 Check("Gap closing repairs breaks while preserving larger openings, dots and original color", () =>
 {
     var f=Solid(30,24,0,0,0);
@@ -158,12 +224,12 @@ Check("Digit shape settings validate and survive setup saving without changing p
     var invalid=new Cleanup {StrokeWeight=double.NaN,EdgeSmoothing=double.PositiveInfinity,GapClosing=-3}.Validated();
     Require(invalid.StrokeWeight==0 && invalid.EdgeSmoothing==0 && invalid.GapClosing==0,"Invalid shape values were accepted.");
     var limits=new Cleanup {StrokeWeight=100,EdgeSmoothing=100,GapClosing=100}.Validated();
-    Require(limits.StrokeWeight==3 && limits.EdgeSmoothing==1 && limits.GapClosing==2,"Shape limits were not enforced.");
+    Require(limits.StrokeWeight==10 && limits.EdgeSmoothing==1 && limits.GapClosing==2,"Shape limits were not enforced.");
     string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json");
     try
     {
         var field=new ScoreField {Region=new(.2,.3,.1,.2),OutputRegion=new(.6,.5,.2,.1),
-            Cleanup=new() {StrokeWeight=.75,EdgeSmoothing=.35,GapClosing=.5}};
+            Cleanup=new() {StrokeWeight=9.75,EdgeSmoothing=.35,GapClosing=.5}};
         new Layout {Fields=[field]}.Save(path);
         var loaded=Layout.Load(path).Fields[0];
         Require(loaded.Cleanup==field.Cleanup && loaded.Region==field.Region && loaded.OutputRegion==field.OutputRegion,
@@ -197,6 +263,54 @@ Check("Automatic detection ignores bright room surfaces and groups narrow digit 
     Require(detected.Isolation=="Bright colors" && detected.Regions.Count==2,"Room highlights or split digits corrupted automatic fields.");
     Require(detected.Regions.All(r=>r.X>150/640.0),"Bright wall was accepted as a field.");
     Require(FieldDetector.DetectAutomatic(Solid(320,180,0,0,0)).Regions.Count==0,"Blank frame created automatic fields.");
+});
+Check("Dark clock windows reserve unlit digits up to an off-center divider", () =>
+{
+    var frame = Solid(640, 360, 40, 40, 40);
+    foreach (int start in new[] { 100, 240 })
+        for (int y = 100; y < 146; y++)
+        for (int x = start; x < start + 60; x++)
+            frame.Pixels[(y * 640 + x) * 4 + 2] = 255;
+    var shared = FieldDetector.DetectAutomatic(frame).Regions;
+    Require(shared.Count == 2 && Math.Abs(shared[0].X + shared[0].Width - shared[1].X) < .0001,
+        "Crops should share the gap on a continuous dark panel.");
+    for (int y = 86; y < 170; y++)
+    for (int x = 183; x < 187; x++)
+        Array.Fill(frame.Pixels, (byte)140, (y * 640 + x) * 4, 3);
+    foreach (var boxes in new[] { FieldDetector.DetectAutomatic(frame).Regions, FieldDetector.Detect(frame, 125) })
+    {
+        Require(boxes.Count == 2 && (boxes[0].X + boxes[0].Width) * 640 <= 183.01 &&
+            boxes[1].X * 640 >= 187 && boxes[1].X * 640 < 191,
+            "The divider should separate the clocks without clipping a future leading digit.");
+    }
+});
+Check("Sparse LED outlines with white centers are not treated as backlit panels", () =>
+{
+    var frame = Solid(640, 360, 30, 30, 30);
+    foreach (int start in new[] { 70, 340 })
+    {
+        for (int y = 0; y < 80; y++)
+        for (int x = 0; x < 50; x++)
+        {
+            int edge = Math.Min(Math.Min(x, 49-x), Math.Min(y, 79-y));
+            if (edge > 5) continue;
+            int p = ((y+100)*640 + start+x)*4;
+            frame.Pixels[p+2] = 255;
+            if (edge is 2 or 3) frame.Pixels[p] = frame.Pixels[p+1] = 255;
+        }
+    }
+    var scan = FieldDetector.DetectAutomatic(frame);
+    Require(scan.Isolation == "Bright colors" && scan.Regions.Count == 2 &&
+        scan.Regions[1].X * 640 < 300, "LED outlines were mistaken for panel boundaries.");
+});
+Check("Close-up shot clock keeps two narrow ones together", () =>
+{
+    var frame = Solid(640, 360, 30, 30, 30);
+    foreach (int start in new[] { 160, 210 })
+        for (int y = 100; y < 180; y++)
+        for (int x = start; x < start + 10; x++)
+            frame.Pixels[(y * 640 + x) * 4 + 2] = 255;
+    Require(FieldDetector.DetectAutomatic(frame).Regions.Count == 1, "Shot clock split into separate digits.");
 });
 Check("Setup round trip preserves fields and rejects malformed or future layouts", () =>
 {

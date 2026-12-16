@@ -24,7 +24,7 @@ public static class FieldDetector
         if (isolation == "Bright colors")
         {
             var leds = DetectRegions(frame, threshold, isolation, true);
-            if (leds.Count > 0) return leds;
+            if (leds.Count > 0) return ReserveDigitSpace(frame, leds);
         }
         return DetectRegions(frame, threshold, isolation, false);
     }
@@ -90,12 +90,23 @@ public static class FieldDetector
                 double gap=(r.X-l.X-l.Width)*frame.Width;
                 double overlap=(Math.Min(l.Y+l.Height,r.Y+r.Height)-Math.Max(l.Y,r.Y))*frame.Height;
                 double minHeight=Math.Min(l.Height,r.Height)*frame.Height,maxHeight=Math.Max(l.Height,r.Height)*frame.Height;
-                if(gap<0 || gap>Math.Min(minHeight*.6,frame.Width*.045) || overlap<minHeight*.7 || maxHeight>minHeight*1.6)continue;
+                double maxGap = Math.Min(minHeight * .6, frame.Width * .045);
+                // A large, narrow 1 leaves most of its digit cell dark. Its
+                // spacing scales with digit height on a close-up board.
+                if (Math.Min(l.Width, r.Width) * frame.Width < minHeight * .3)
+                    maxGap = Math.Max(maxGap, minHeight * .5);
+                if(gap<0 || gap>maxGap || overlap<minHeight*.7 || maxHeight>minHeight*1.6)continue;
                 double top=Math.Min(l.Y,r.Y),bottom=Math.Max(l.Y+l.Height,r.Y+r.Height);
                 result[a]=new(l.X,top,r.X+r.Width-l.X,bottom-top);result.RemoveAt(b);merged=true;break;
             }
         } while(merged);
-        return result.OrderBy(r => Math.Round(r.Y * 10)).ThenBy(r => r.X).Take(24).ToList();
+        // A small isolated highlight inside a larger group is already covered.
+        const double epsilon = 1e-9; // Allow for rounding of shared normalized edges.
+        var distinct = result.Where(r => !result.Any(outer =>
+            r.Width * r.Height < outer.Width * outer.Height * .1 &&
+            r.X >= outer.X && r.Y >= outer.Y && r.X + r.Width <= outer.X + outer.Width + epsilon &&
+            r.Y + r.Height <= outer.Y + outer.Height + epsilon));
+        return distinct.OrderBy(r => Math.Round(r.Y * 10)).ThenBy(r => r.X).Take(24).ToList();
 
         void Visit(int x, int y)
         {
@@ -106,21 +117,17 @@ public static class FieldDetector
         }
     }
 
-    private static List<Crop> ReserveDigitSpace(VideoFrame frame,List<Crop> regions)
+    private static List<Crop> ReserveDigitSpace(VideoFrame frame, List<Crop> regions)
     {
-        return regions.Select(region=>
+        // Follow each dark display window independently. An unlit leading digit
+        // can put the physical divider well away from the gap's midpoint.
+        var spans = regions.Select(region =>
         {
-            int left=(int)(region.X*frame.Width), right=(int)((region.X+region.Width)*frame.Width);
+            int left = (int)Math.Round(region.X * frame.Width);
+            int right = (int)Math.Round((region.X + region.Width) * frame.Width);
             int top=Math.Clamp((int)(region.Y*frame.Height),0,frame.Height-1);
             int bottom=Math.Clamp((int)((region.Y+region.Height)*frame.Height),top+1,frame.Height);
             int limit=(int)((bottom-top)*1.1);
-            int leftLimit=0,rightLimit=frame.Width;
-            foreach(var other in regions)
-            {
-                if(other==region || other.Y>=region.Y+region.Height || other.Y+other.Height<=region.Y)continue;
-                if(other.X+other.Width<=region.X)leftLimit=Math.Max(leftLimit,(int)((other.X+other.Width+region.X)*frame.Width/2));
-                if(other.X>=region.X+region.Width)rightLimit=Math.Min(rightLimit,(int)((other.X+region.X+region.Width)*frame.Width/2));
-            }
             bool DarkColumn(int x)
             {
                 if(x<0 || x>=frame.Width)return false;
@@ -128,13 +135,27 @@ public static class FieldDetector
                 for(int y=top;y<bottom;y+=2) {int p=(y*frame.Width+x)*4;count++;if(Math.Max(frame.Pixels[p],Math.Max(frame.Pixels[p+1],frame.Pixels[p+2]))<105)dark++;}
                 return dark>count*.75;
             }
-            // Blank LED positions live in the same dark window. Stop at a light
-            // divider or another field rather than using the current value as
-            // the field boundary.
-            for(int n=0;n<limit && left>leftLimit && DarkColumn(left-1);n++)left--;
-            for(int n=0;n<limit && right<rightLimit && DarkColumn(right);n++)right++;
-            return new Crop(left/(double)frame.Width,region.Y,(right-left)/(double)frame.Width,region.Height).Clamp();
-        }).ToList();
+            for (int n = 0; n < limit && DarkColumn(left - 1); n++) left--;
+            for (int n = 0; n < limit && DarkColumn(right); n++) right++;
+            return (left, right);
+        }).ToArray();
+
+        // Split only space claimed by both displays in the same row. Ignore
+        // slight vertical overlap from the padding around adjacent rows.
+        for (int i = 0; i < regions.Count; i++)
+        for (int j = 0; j < regions.Count; j++)
+        {
+            var a = regions[i];
+            var b = regions[j];
+            if (a.X + a.Width > b.X || spans[i].right <= spans[j].left) continue;
+            double overlap = Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y);
+            if (overlap < .25 * Math.Min(a.Height, b.Height)) continue;
+            int midpoint = (int)Math.Round((a.X + a.Width + b.X) * frame.Width / 2);
+            int split = Math.Clamp(midpoint, spans[j].left, spans[i].right);
+            spans[i].right = spans[j].left = split;
+        }
+        return regions.Select((r, i) => new Crop(spans[i].left / (double)frame.Width, r.Y,
+            (spans[i].right - spans[i].left) / (double)frame.Width, r.Height).Clamp()).ToList();
     }
 
     // Backlit red/amber display windows provide more stable boundaries than lit
@@ -171,6 +192,9 @@ public static class FieldDetector
             int pw=right-left+1,ph=bottom-top+1;
             if(right>=w-1 && pw<w*.06 || left==0 && pw<w*.06) continue;
             if(count<40 || ph<h*.09 || ph>h*.45 || pw<w*.025 || pw>w*.8 || pw/(double)ph>3.5 && ph<h*.16) continue;
+            // Sparse LED strokes on a dark face can also form a connected
+            // outline. Only a filled backlight gives reliable panel edges.
+            if (count < pw * ph * .5) continue;
             AddPanel(left,top,right,bottom,0);
         }
         return result.OrderBy(r=>Math.Round(r.Y*10)).ThenBy(r=>r.X).Take(24).ToList();

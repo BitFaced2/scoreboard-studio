@@ -45,11 +45,82 @@ public partial class MainWindow
             {
                 video!.TogglePause();await Task.Delay(300);
                 var originalFields=fields.Select(f=>f.Snapshot()).ToArray();
+                PerspectiveClick(this,new());
+                var outlines = BoxCanvas.Children.OfType<System.Windows.Shapes.Polygon>().Where(p => p.Tag is Guid);
+                Require(outlines.Count()==fields.Count && outlines.All(p=>p.StrokeDashArray.Count==0),
+                    "Initial keystone outlines should keep both boards.");
+                MoveCorner(0, perspectiveDraft!.BottomRight);
+                Require(!outlines.Any(), "Invalid corners left a stale field prediction.");
+                var corners = rightBoard.Corners();
+                for (int i=0; i<corners.Length; i++) MoveCorner(i, corners[i]);
+                var projected = ProjectFields(rightBoard);
+                Require(projected is { Count: 2 } && projected.All(f=>originalFields.Any(old=>old.Id==f.Id && old.Region.X>.43)),
+                    "Preview should isolate the right board's existing fields by default. " +
+                    string.Join(" | ", originalFields.Select(f=>$"{f.Name} {f.Region} => {projected?.Find(g=>g.Id==f.Id)?.Region}")));
+                KeepPerspectiveFields.IsChecked=false;
+                Require(!outlines.Any(), "Rescan mode still showed retention outlines.");
+                KeepPerspectiveFields.IsChecked=true;
+                foreach (var field in originalFields)
+                {
+                    var outline = outlines.Single(p=>field.Id.Equals(p.Tag));
+                    bool kept = projected!.Any(f=>f.Id==field.Id);
+                    Require(!outline.IsHitTestVisible && outline.Points.Count==4 && (outline.StrokeDashArray.Count==0)==kept &&
+                        outline.Stroke is System.Windows.Media.SolidColorBrush brush && (kept ? brush.Color.G>brush.Color.R : brush.Color.R>brush.Color.G),
+                        $"Keystone outline disagrees with Apply for {field.Name}.");
+                }
+                UpdateLayout(); CaptureWindow(Path.Combine(directory,"keystone-fields.png"));
+                CancelPerspectiveClick(this,new());
+                Require(!outlines.Any() && fields.Select(f=>f.Region).SequenceEqual(originalFields.Select(f=>f.Region)) &&
+                    fields.Select(f=>f.OutputRegion).SequenceEqual(initialOutputPositions), "Cancel left outlines or changed crops or placement.");
+                report.Add("PASS: keystone outlines follow corner movement, match Apply, clear on invalid corners or rescan, and preserve crops and placement on cancel.");
+                var pausedAt = video.Position;
+                PerspectiveClick(this,new());
+                perspectiveDraft = rightBoard with {};
+                ApplyPerspectiveClick(this,new());
+                Require(!EditingPerspective && !perspectiveDetectionPending && fields.Count == 2 &&
+                    fields.All(f => projected!.Any(p => p.Id == f.Id && p.Region == f.Region && p.OutputRegion == f.OutputRegion)),
+                    "Apply did not keep the predicted fields and output positions.");
+                // This recording starts with a blank leading position. Once the
+                // clock shows tenths the same crop must include that digit.
+                // MediaPlayer.Position changes before a paused seek has decoded
+                // a new picture. Let playback reach the sample before pausing.
+                async Task PlayTo(TimeSpan sample)
+                {
+                    video.Seek(sample - TimeSpan.FromMilliseconds(500));
+                    video.TogglePause();
+                    await Until(()=>video.Position >= sample, "Playback did not reach " + sample);
+                    video.TogglePause();
+                    await Task.Delay(300);
+                }
+                await PlayTo(TimeSpan.FromSeconds(21));
+                await Until(()=>engine.Preview.Fields.Count==2, "Corrected fields did not reach the video engine.");
+                RefreshPreview(); UpdateLayout(); CaptureWindow(Path.Combine(directory,"keystone-tenths.png"));
+                var correctedFrame = PerspectiveTransform.Apply(video.Snapshot.Frame!, perspective);
+                var clockBox = fields.MinBy(f=>f.Region.Y)!.Region;
+                int firstLit = correctedFrame.Width;
+                for (int y=0; y<correctedFrame.Height*.38; y++)
+                for (int x=0; x<firstLit; x++)
+                {
+                    int p = (y * correctedFrame.Width + x) * 4;
+                    if (correctedFrame.Pixels[p+2] > 145 && correctedFrame.Pixels[p+1] > 95 &&
+                        correctedFrame.Pixels[p+2] - correctedFrame.Pixels[p] > 55) firstLit = x;
+                }
+                Require(firstLit < correctedFrame.Width*.25 && clockBox.X*correctedFrame.Width <= firstLit,
+                    $"Initial crop starts at {clockBox.X:P1}, leading digit at {(double)firstLit/correctedFrame.Width:P1}.");
+                DetectClick(this,new());
+                await Until(()=>DetectButton.IsEnabled,"Find fields did not finish.");
+                Require(suggestions.Count == 2 && suggestions.MinBy(r=>r.Y)!.X * correctedFrame.Width <= firstLit,
+                    $"Find fields missed the clock at {firstLit}, suggestions " + string.Join(", ", suggestions));
+                UndoDetectionClick(this,new());
+                Require(!perspective.Enabled && fields.Select(f=>f.Region).SequenceEqual(originalFields.Select(f=>f.Region)) &&
+                    fields.Select(f=>f.OutputRegion).SequenceEqual(initialOutputPositions), "Undo did not restore both boards and placements.");
+                await PlayTo(pausedAt);
+                report.Add("PASS: Apply kept the right board, the original crop included the leading digit at tenths, and Undo restored both boards.");
                 // Exercise the same wide correction as the reported screenshots, plus
                 // a canvas matching the scoreboard proportions.
                 foreach(var size in new[]{(1280,720),(480,500)})
                 {
-                    PerspectiveClick(this,new());perspectiveDraft=rightBoard with {};
+                    PerspectiveClick(this,new());perspectiveDraft=rightBoard with {};KeepPerspectiveFields.IsChecked=false;
                     PerspectiveWidth.Text=size.Item1.ToString();PerspectiveHeight.Text=size.Item2.ToString();
                     ApplyPerspectiveClick(this,new());
                     Require(perspectiveDetectionPending,"Correction did not start its one-time rescan.");
@@ -72,19 +143,18 @@ public partial class MainWindow
                     UndoDetectionClick(this,new());
                     Require(!perspective.Enabled&&fields.Select(f=>f.Region).SequenceEqual(originalFields.Select(f=>f.Region)),"Undo correction did not restore both view and boxes.");
                 }
-                PerspectiveClick(this,new());perspectiveDraft=rightBoard with {};
+                PerspectiveClick(this,new());perspectiveDraft=rightBoard with {};KeepPerspectiveFields.IsChecked=false;
                 PerspectiveWidth.Text="1280";PerspectiveHeight.Text="720";ApplyPerspectiveClick(this,new());
                 fields[0].Region=new(.01,.02,.1,.1);Changed();await perspectiveDetectionTask;
                 Require(fields.Count==originalFields.Length&&fields[0].Region==new Crop(.01,.02,.1,.1),"Late correction detection overwrote a subsequent edit.");
                 UndoDetectionClick(this,new());
-                PerspectiveClick(this,new());perspectiveDraft=rightBoard with {};
+                PerspectiveClick(this,new());perspectiveDraft=rightBoard with {};KeepPerspectiveFields.IsChecked=false;
                 PerspectiveWidth.Text="1280";PerspectiveHeight.Text="720";ApplyPerspectiveClick(this,new());await perspectiveDetectionTask;
-                PerspectiveClick(this,new());ResetPerspectiveClick(this,new());await perspectiveDetectionTask;
+                PerspectiveClick(this,new());KeepPerspectiveFields.IsChecked=false;ResetPerspectiveClick(this,new());await perspectiveDetectionTask;
                 Require(!perspective.Enabled&&fields.Count==4,"Reset correction did not redetect the full four-field view.");
                 foreach(int second in new[]{8,16,25})
                 {
-                    video.Seek(TimeSpan.FromSeconds(second));
-                    await Until(()=>Math.Abs(video.Position.TotalSeconds-second)<.15,"Paused seek failed.");
+                    await PlayTo(TimeSpan.FromSeconds(second));
                     var scan=DetectCorrectedFields(video.Snapshot.Frame!,rightBoard);
                     Require(scan.Regions.Count==2,$"Corrected field count at {second}s was {scan.Regions.Count}.");
                     Require(scan.Regions[0].Y<.2&&scan.Regions[1].Y>.35,"Rescan did not locate both display rows.");
@@ -96,6 +166,18 @@ public partial class MainWindow
             if(Arg("--test-layout") is {} layoutPath) OpenLayout(layoutPath);
             var savedRegions=fields.Select(f=>f.Region).ToArray();await Task.Delay(900);
             Require(fields.Select(f=>f.Region).SequenceEqual(savedRegions),"Automatic detection overwrote a loaded layout.");
+            if (perspective.Enabled && fields.Count > 0)
+            {
+                var beforeReset = fields.Select(f=>f.Snapshot()).ToArray();
+                PerspectiveClick(this,new());
+                ResetPerspectiveClick(this,new());
+                Require(!perspective.Enabled && !perspectiveDetectionPending && fields.Count==beforeReset.Length &&
+                    fields.Zip(beforeReset).All(pair=>pair.First.Id==pair.Second.Id && pair.First.OutputRegion==pair.Second.OutputRegion),
+                    "Reset did not preserve the recorded fields.");
+                UndoDetectionClick(this,new());
+                Require(perspective.Enabled && fields.Select(f=>f.Region).SequenceEqual(savedRegions),"Undo reset lost original crops.");
+                report.Add("PASS: default keystone preview isolates the selected board. Reset preserves fields and Undo restores exact video crops.");
+            }
             SetReferenceClick(this,new());
             await Until(()=>engine.Preview.StabilizationStatus.StartsWith("Stabilization ready")||engine.Preview.StabilizationStatus.StartsWith("Stabilizing"),"Reference capture failed: "+engine.Preview.StabilizationStatus);
             var cameraFrame=engine.Preview.RawSource!;
@@ -116,7 +198,7 @@ public partial class MainWindow
             int seconds=int.TryParse(Arg("--soak-seconds"),out var requested)?Math.Clamp(requested,3,600):3;
             // Exercise the full shape path on moving pixels, including its strongest settings.
             var previousCleanup=fields.Select(f=>f.Cleanup with {}).ToArray();
-            foreach(var f in fields) f.Cleanup=f.Cleanup with {StrokeWeight=3,GapClosing=2,EdgeSmoothing=1};
+            foreach(var f in fields) f.Cleanup=f.Cleanup with {StrokeWeight=10,GapClosing=2,EdgeSmoothing=1};
             Changed();
             var process=Process.GetCurrentProcess();process.Refresh();long memoryStart=process.PrivateMemorySize64;
             int healthyFrames=0,samples=0;double processingTotal=0;
