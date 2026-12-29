@@ -109,6 +109,8 @@ For NDI input and output, an NDI runtime must be installed. The app checks the s
 7. In **Outputs**, review and adjust the automatically placed fields, then click **Start NDI outputs**. In vMix, add `Scoreboard - Combined` and layer its full canvas over your GT title. Legacy mode still sends each `Scoreboard - <field name>` independently. The machine name is added by NDI. Still-image outputs explicitly contain `STILL` in their names.
 8. Use **Lock for live** to protect source/crop/cleanup controls. You can still stop outputs. Unlock to edit again.
 
+After one minute with no active NDI outputs, a reminder appears in the app. **Dismiss** clears it for another minute. Starting outputs clears the reminder automatically. If you stop outputs again, the one-minute countdown restarts.
+
 If no new NDI frame arrives for 1.5 seconds, the app displays **NO SIGNAL**, dims the source preview, and sends transparent fields. It resumes when video returns. This detects missing frames, not a camera or upstream encoder repeatedly transmitting a frozen image. Stopping outputs sends a transparent frame before closing the senders.
 
 ## Current limits

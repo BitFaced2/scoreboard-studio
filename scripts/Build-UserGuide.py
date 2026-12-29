@@ -201,7 +201,7 @@ y=begin(8,'Save, rehearse & go live','Make the full workflow repeatable before t
 y=heading('Save the venue setup',y)
 y=para('Use <b>Save setup</b> or <b>Save as</b> to store field names, crop boxes, cleanup, output enablement and perspective correction in a JSON file. Image and video setups reference their source file; keep it available when moving a setup. Media is not embedded.',48,y)-17
 y=heading('Restore deliberately',y)
-y=para('Use <b>Load setup</b>, reconnect the intended NDI source, and review every crop before starting outputs. A saved NDI source name may differ on another computer. Loading a setup leaves outputs stopped.',48,y)-20
+y=para('<b>Load setup</b> leaves outputs stopped. Reconnect the source and check each crop. NDI names can vary by computer. After one minute with outputs off, a reminder appears. <b>Dismiss</b> snoozes it for one minute. Starting outputs clears it.',48,y)-16
 for n,title,body in [
     (1,'Check the whole number range','Watch the countdown, tenths and shot-clock resets. Allow space for larger scores. Confirm decimal points and thin LED segments remain readable.'),
     (2,'Inspect the finished scorebug','View it at the actual output size and on the intended background. Check layer placement, transparency and timing with the camera source.'),

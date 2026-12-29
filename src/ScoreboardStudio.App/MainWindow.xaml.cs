@@ -21,6 +21,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ScoreField> fields = [];
     private readonly ObservableCollection<OutputCard> cards = [];
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private const long NdiReminderIntervalMs = 60_000;
+    private long? nextNdiReminder;
     private NdiDiscovery? discovery;
     private bool ready, updating, dirty, locked, output, drawing, dragging;
     private BoxHandle cropHandle;
@@ -186,8 +188,28 @@ public partial class MainWindow : Window
                 card.Status = !field.Enabled ? "DISABLED" : !output ? "STOPPED" : !preview.Healthy ? "NO SIGNAL" : preview.OutputCount > 0 ? preview.TrackingHealthy ? "SENDING" : "SENDING / CHECK ALIGNMENT" : "STARTING";
             }
         OutputStatus.Text = preview.OutputCount > 0 ? $"{preview.OutputCount} NDI OUTPUTS   •   {(preview.Healthy ? preview.TrackingHealthy ? "SENDING" : "SENDING / CHECK ALIGNMENT" : "TRANSPARENT / NO SIGNAL")}" : output ? "OUTPUTS STARTING / CHECK STATUS" : "OUTPUTS STOPPED";
+        RefreshNdiReminder(output && preview.OutputCount > 0, Environment.TickCount64);
         if (++ticks % 30 == 0 && !SourceCombo.IsDropDownOpen) RefreshSources();
     }
+
+    private void RefreshNdiReminder(bool sending, long now)
+    {
+        if (sending)
+        {
+            nextNdiReminder = null;
+            NdiWarning.Visibility = Visibility.Collapsed;
+            return;
+        }
+        nextNdiReminder ??= now + NdiReminderIntervalMs;
+        if (now >= nextNdiReminder) NdiWarning.Visibility = Visibility.Visible;
+    }
+
+    private void DismissNdiWarningClick(object sender, RoutedEventArgs e)
+    {
+        NdiWarning.Visibility = Visibility.Collapsed;
+        nextNdiReminder = Environment.TickCount64 + NdiReminderIntervalMs;
+    }
+
     private static BitmapSource Bitmap(VideoFrame frame)
     {
         var result = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null, frame.Pixels, frame.Stride);
@@ -604,6 +626,28 @@ public partial class MainWindow : Window
         CancelDetection();timer.Stop(); video?.Dispose(); discovery?.Dispose(); engine.Dispose();
     }
 
+    private void CheckNdiReminder(string directory)
+    {
+        RefreshNdiReminder(true, 0);
+        RefreshNdiReminder(false, 10);
+        RefreshNdiReminder(false, 60_009);
+        if (NdiWarning.IsVisible) throw new Exception("NDI reminder appeared too early.");
+        RefreshNdiReminder(false, 60_010);
+        UpdateLayout();
+        if (!NdiWarning.IsVisible) throw new Exception("Missing NDI reminder.");
+        CaptureWindow(System.IO.Path.Combine(directory, "ndi-reminder.png"));
+        DismissNdiWarning.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        long dismissed = Environment.TickCount64;
+        RefreshNdiReminder(false, dismissed + 59_000);
+        if (NdiWarning.IsVisible) throw new Exception("Dismissal did not silence the NDI reminder.");
+        RefreshNdiReminder(false, dismissed + 60_000);
+        if (!NdiWarning.IsVisible) throw new Exception("NDI reminder did not repeat.");
+        RefreshNdiReminder(true, dismissed + 61_000);
+        RefreshNdiReminder(false, dismissed + 125_000);
+        if (NdiWarning.IsVisible) throw new Exception("Active NDI did not reset the reminder.");
+        RefreshNdiReminder(true, dismissed + 126_000);
+    }
+
     private async Task SmokeTest(string directory)
     {
         try
@@ -623,6 +667,7 @@ public partial class MainWindow : Window
             DrawClick(this, new());
             if (drawing || fields.Count != 0) throw new Exception("Drawing was allowed without a source.");
             CaptureWindow(System.IO.Path.Combine(directory,"startup.png"));
+            CheckNdiReminder(directory);
             var testArgs = Environment.GetCommandLineArgs();
             int fixtureIndex = Array.IndexOf(testArgs,"--test-layout");
             string? fixturePath = fixtureIndex >= 0 && testArgs.Length > fixtureIndex+1 ? testArgs[fixtureIndex+1] : null;

@@ -213,6 +213,7 @@
       </DrawingBrush.Drawing>
     </DrawingBrush>
   </Window.Resources>
+  <Grid>
   <ScrollViewer x:Name="WindowScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
   <Grid MinWidth="860" MinHeight="740" Width="{Binding ViewportWidth, ElementName=WindowScroll}" Height="{Binding ViewportHeight, ElementName=WindowScroll}">
     <Grid.RowDefinitions>
@@ -650,4 +651,16 @@
     </Border>
   </Grid>
   </ScrollViewer>
+  <Border x:Name="NdiWarning" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+          Margin="0,0,0,52" Background="#402B14" BorderBrush="#FFBC54" BorderThickness="1" CornerRadius="8" Padding="16,10">
+    <StackPanel Orientation="Horizontal">
+      <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" Foreground="#FFBC54" FontSize="22" VerticalAlignment="Center" Margin="0,0,12,0"/>
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="NDI outputs are inactive" FontSize="16" FontWeight="Bold" Foreground="#FFD18A"/>
+        <TextBlock Text="Dismiss for one minute or start NDI outputs." Foreground="#FFF3DF"/>
+      </StackPanel>
+      <Button x:Name="DismissNdiWarning" Content="Dismiss" Margin="20,0,0,0" VerticalAlignment="Center" Click="DismissNdiWarningClick"/>
+    </StackPanel>
+  </Border>
+  </Grid>
 </Window>
